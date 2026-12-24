@@ -1,0 +1,2 @@
+# Pinned: build_library.py makes the same library from the same recordings only with the same numpy.
+numpy==2.5.5
