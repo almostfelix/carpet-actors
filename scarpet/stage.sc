@@ -587,16 +587,16 @@ _travel(p, b, task, tx, tz, d, mark) -> (
     ahead = if(task:'going' && !task:'wet' && query(p, 'on_ground'), _ahead(b, x, y, z, d, low), null);
     if(
         // Running at something while looking elsewhere: look where to go, now.
-        ahead != null && abs(off) > 5 && b:'tick' > b:'dodged' + 6,
+        ahead != null && abs(off) > 5 && b:'tick' > b:'dodged' + 6 && task:'door' == null,
             b:'dodged' = b:'tick';
             b:'aside' = false;
             _move_mouse(b, _aim_mouse(b, heading, b:'pitch' + 2 * _gauss(b), 2), 1, []),
-        _mouse_done(b) || (abs(off) > 75 && b:'at' >= length(b:'path') + 2),
+        task:'door' == null && (_mouse_done(b) || (abs(off) > 75 && b:'at' >= length(b:'path') + 2)),
             _plan_travel(p, b, task, heading, off, d, mark)
     );
 
     if(!task:'going', if(task:'t' > task:'delay' && abs(off) < task:'lead', task:'going' = true));
-    if(!task:'going', return());
+    if(!task:'going' || _open_door(p, b, task, x, y, z, heading), return());
     if(ahead == 'edge',
         safe = _footing(x - 0.7 * sin(heading), y, z + 0.7 * cos(heading), low);
         if(!safe || abs(off) > 25,
@@ -625,6 +625,30 @@ _travel(p, b, task, tx, tz, d, mark) -> (
     sneak = task:'gait' == 'sneak' && !_ledge_ahead(x, y, z, heading);
     _keys(b, w, strafe, sprint, sneak);
     _jump_along(p, b, task, x, y, z, d)
+);
+
+// Opens a closed door or gate on the way: looks at it while coming closer, clicks, and waits for it.
+// True while busy with that.
+_open_door(p, b, task, x, y, z, heading) -> (
+    [fx, fz, by] = [-sin(heading), cos(heading), floor(y + 0.5)];
+    near = first([0.5, 1, 1.5, 2, 2.5], _shut([floor(x + fx * _), by, floor(z + fz * _)]));
+    if(near == null, task:'door' = null; return(false));
+    door = [floor(x + fx * near) + 0.5, by + 0.7, floor(z + fz * near) + 0.5];
+    if(
+        task:'door' == 'clicked' && !_mouse_done(b), null,
+        task:'door' != door,
+            task:'door' = door;
+            [yaw, pitch] = _aim(p, door);
+            _move_mouse(b, _aim_mouse(b, yaw, pitch, 1.5), floor(_between(b, 1, 3)), []),
+        _mouse_done(b),
+            task:'door' = 'clicked';
+            _cmd(b:'actor', 'use once');
+            modify(p, 'swing');
+            _still(b, 8)
+    );
+    if(near <= 1, task:'stuck' += 1);
+    _keys(b, if(near > 1, 1, 0), 0, false, false);
+    true
 );
 
 // What the next few steps lead to: 'wall', 'edge' (a drop, water, something that hurts) or null.
@@ -749,8 +773,12 @@ _step_towards(b, target, wait) -> (
 
 global_unsafe = {'cactus', 'magma_block', 'campfire', 'soul_campfire', 'fire', 'soul_fire', 'sweet_berry_bush', 'cobweb', 'powder_snow'};
 
-// Blocks that are in the way. Open doors, gates and trapdoors are not, an open barrel is.
-_solid(pos) -> blocks_movement(pos) && !(block_state(pos, 'open') && str(block(pos)) != 'barrel');
+// Blocks that are in the way. Open doors, gates and trapdoors are not, nor those they can open.
+_solid(pos) -> blocks_movement(pos) && !(block_state(pos, 'open') == 'true' && str(block(pos)) != 'barrel') && !_shut(pos);
+
+// True for a closed door or gate that opens by hand.
+_shut(pos) -> block_state(pos, 'open') == 'false'
+    && (block_tags(pos, 'mob_interactable_doors') || block_tags(pos, 'fence_gates'));
 
 // Where the feet would be at (x, z) for someone coming from height y: up to 1 block up, 3 down.
 // Null where they cannot go: walls, fences, water, deep drops, things that hurt.
