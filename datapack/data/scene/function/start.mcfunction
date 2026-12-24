@@ -11,6 +11,7 @@ function scene:set
 player Steve spawn at -16 -60 -6 facing -120 5 in minecraft:overworld in survival
 player Alex spawn at -9 -60 13 facing 160 10 in minecraft:overworld in survival
 
+schedule function scene:gear 15t
 schedule function scene:walk 40t
 schedule function scene:greet 120t
 schedule function scene:meet 160t
