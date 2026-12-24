@@ -22,4 +22,5 @@ schedule function scene:meet 158t
 schedule function scene:talk 185t
 schedule function scene:reply 235t
 schedule function scene:admire 255t
-schedule function scene:end 300t
+schedule function scene:tour 290t
+schedule function scene:end 420t
