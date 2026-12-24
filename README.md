@@ -6,11 +6,20 @@ does that with [Carpet](https://github.com/gnembon/fabric-carpet)'s fake players
 server players, so Replay Mod records them like anyone else, and replay-mcp can then film the
 replay (find the actors, follow them by name, orbit, render).
 
+You say where an actor goes and what they look at. They do it the way people do: turn their heads
+in short strokes, set off a moment late, strafe, hop, and look around and fidget while they wait.
+The head movements and strafe presses are [recorded from real players](human/README.md); the rest is
+programmed and timed to match them.
+
+![Steve and Alex crouch to say hi, then run round the house](../docs/staged-scene.webp)
+
 ```
 stage/
-  scarpet/stage.sc   Scarpet app: walk_to, turn_to, face, follow, stop, say
-  datapack/          a scene as a datapack: scene:start schedules the beats (demo: "meet at the base")
-  FINDINGS.md        what the first spike showed
+  scarpet/stage.sc     Scarpet app: walk_to, turn_to, face, follow, idle, gesture, type, say, stop, take
+  scarpet/stage.data/  the recorded movements it plays from
+  datapack/            a scene as a datapack: scene:start schedules the beats (demo: "meet at the base")
+  human/               where the movements come from, and how to check the actors against real players
+  FINDINGS.md          how well it works, in numbers
 ```
 
 Carpet is a dev/runtime tool for staging only. The Replay MCP mod never depends on it.
@@ -22,12 +31,12 @@ Carpet is a dev/runtime tool for staging only. The Replay MCP mod never depends 
    client (`cd mod && ./gradlew runClient`) it is already there.
 2. Create a world with cheats on. The demo scene expects a **superflat** world (ground at y=-60)
    and builds its set around 0 0.
-3. Copy `scarpet/stage.sc` to `<world>/scripts/stage.sc` and run `/script load stage`.
-   (Apps in `scripts/` load automatically the next time the world opens.)
+3. Copy everything in `scarpet/` (`stage.sc` **and** the folder `stage.data`) to `<world>/scripts/`
+   and run `/script load stage`. (Apps in `scripts/` load automatically the next time the world opens.)
 4. Copy `datapack/` to `<world>/datapacks/stage_demo/` and run `/reload`.
 5. Get your camera ready: Replay Mod starts recording when the world opens (or use its record
    button). Many people film from spectator mode (`/gamemode spectator`) so they aren't in the shot.
-6. `/function scene:start`. The demo runs for about 15 s.
+6. `/function scene:start`. The demo runs for 21 s.
 7. Leave the world; Replay Mod saves the `.mcpr`. Open it with replay-mcp:
    "list my replays, open the newest, follow Alex from 0:03 to 0:08".
 
@@ -51,23 +60,28 @@ Carpet's own `/player` command (verified against Carpet 26.1's `PlayerCommand.ja
 | `/player <name> mount [anything]`, `dismount`, `stop`, `kill` | Ride, release everything, remove. |
 
 The stage helpers (`stage.sc`). Each actor runs one action at a time; a new one replaces the
-current one. An action on an actor that is still spawning waits for it (up to 10 s).
+current one, and when one ends the actor idles. Two exceptions make cues easier to time: `turn_to`,
+`face`, `idle` and `type` wait until a `walk_to` has arrived, and any action waits for an actor that
+is still spawning (up to 10 s).
 
 | In chat / command blocks | In datapack functions | What it does |
 |---|---|---|
-| `/stage walk_to <actor> <x y z> [walk\|sprint\|sneak]` | `script in stage run walk_to('Steve', [x, y, z], 'walk')` | Walk to a point. Steers every tick (smooth yaw), jumps 1-block steps, slows from sprint near the end, stops within ~0.6 blocks. Logs the arrival error to the server log (`[stage] ... arrived`). |
-| `/stage turn_to <actor> <x y z> <ticks>` | `script in stage run turn_to('Steve', [x, y, z], 20)` | Smooth (ease in/out) turn to look at a point. |
-| `/stage face <actor> <other> <ticks>` | `script in stage run face('Steve', 'Alex', 15)` | Smooth turn to look at another player's eyes (tracks them while turning). |
-| `/stage follow <actor> <other> <distance>` | `script in stage run follow('Alex', 'Steve', 2.5)` | Keep about `distance` blocks behind; sprints to catch up. Runs until `stop`. |
-| `/stage stop <actor>` | `script in stage run stop('Steve')` | Cancel the action and release all keys. |
-| `/stage say <actor> <text>` | `script in stage run say('Steve', 'Hi!')` | Chat line `<Steve> Hi!` to every real player (it ends up in the recording). |
+| `/stage walk_to <actor> <x y z> [walk\|sprint\|sneak]` | `script in stage run walk_to('Steve', [x, y, z], 'walk')` | Go to a point, usually to within 0.4 blocks. Finds the way around obstacles, up steps and stairs, and through doors and gates. Logs the arrival (`[stage] ... arrived`). |
+| `/stage turn_to <actor> <x y z> <ticks>` | `script in stage run turn_to('Steve', [x, y, z], 20)` | Look at a point within that time, then keep looking there. |
+| `/stage face <actor> <other> <ticks>` | `script in stage run face('Steve', 'Alex', 15)` | Look at another player within that time, then hang out with them. |
+| `/stage follow <actor> <other> <distance>` | `script in stage run follow('Alex', 'Steve', 2.5)` | Stay about `distance` blocks behind; sprint to catch up. Runs until the next action. |
+| `/stage idle <actor>` | `script in stage run idle('Steve')` | Hang out: look around, step about, fidget, scroll through the hotbar. |
+| `/stage gesture <actor> <crouch\|jump\|nod\|shake\|punch>` | `script in stage run gesture('Steve', 'nod')` | One gesture, on top of whatever they are doing. |
+| `/stage type <actor> <text>` | `script in stage run type_line('Steve', 'hi!')` | Stand still for as long as typing takes (about 7 characters a second), then say it. |
+| `/stage say <actor> <text>` | `script in stage run say('Steve', 'hi!')` | Chat line `<Steve> hi!` to every real player at once (it ends up in the recording). |
+| `/stage stop <actor>` | `script in stage run stop('Steve')` | Cancel everything, release all keys and stand frozen. |
+| `/stage take <number>` | `script in stage run take(1)` | Which performance to give: the same number repeats it, another number gives a new one. |
 | `/stage status` | `script in stage run status()` | List running actions. |
 
 **Why datapacks use `/script in stage run`:** function files are compiled when the datapack
-loads, before the Scarpet app has registered `/stage`, so a function containing `/stage ...`
-fails to load (that is what Carpet's source implies: `/reload` parses functions before it
-re-adds app commands; not yet seen in a take). `/script` is a built-in Carpet command and takes the rest of the line as text, so
-it always compiles. In chat, `/stage` works normally.
+loads, before the app has added `/stage`, so a function that contains `/stage ...` fails to load.
+`/script` is a built-in Carpet command and takes the rest of the line as text, so it always
+compiles. In chat, `/stage` works normally.
 
 ## Writing a scene (for people and for Claude Code)
 
@@ -88,9 +102,18 @@ A scene is a datapack. Claude Code can write these files directly:
   fetch, and it lets the replay show them standing).
 - Actor names are real Minecraft accounts: the actor gets that account's skin. Pick names whose
   skins you want (see Limits).
-- Use `walk_to` with waypoints for paths that turn: schedule several `walk_to` calls, or call the
-  next one from a later beat. Walking covers ~4.3 blocks/s, sprinting ~5.6 blocks/s. Plan beat
-  times with that and some slack.
+- One `walk_to` is enough to get somewhere; actors find the way. Give waypoints only where the
+  camera needs a certain path. Walking covers 4.3 blocks/s, sprinting 5.6 blocks/s. Like people,
+  actors take a bit longer than that: plan about 15% more, and up to half more with bad luck.
+- The height of a target counts, so upstairs and downstairs are different places.
+- Start with `take(1)`. If you don't like how someone moved, try `take(2)`: same beats, new
+  performance. The one you like repeats exactly as long as the world and the beats stay the same.
+  (`place feature` trees grow differently every time: keep them out of the actors' way.)
+- Between beats, let them idle instead of calling `stop`, which freezes them. Leave a second or two
+  after an arrival before the next cue; people don't react at once.
+- Give them things: armor, an off-hand item, two or three stacks in the hotbar (see
+  `gear.mcfunction`). Bare actors look like bots, and idling ones scroll through what they carry.
+- Write chat like players do ("ty! took me all week") and have them `type` it.
 - Add Replay Mod markers at beats (Replay Mod's marker key while recording) so replay-mcp's
   `find_locations` can find them, e.g. "arrive".
 - After editing functions run `/reload`, then `/function scene:start` again. Remove old actors
@@ -101,9 +124,15 @@ A scene is a datapack. Claude Code can write these files directly:
 - **Skins come from real accounts only.** A fake player called `Steve` shows the real account
   "Steve"'s skin (and cape), not the default Steve skin. Names that are not Mojang accounts spawn
   as offline players with a default skin. Custom skins need a real account wearing that skin.
-- **No pathfinding.** `walk_to` drives in a straight line to the point and only handles 1-block
-  steps. Walls, holes, water and doors need waypoints (several `walk_to` calls).
-- **Takes vary slightly.** Movement is real physics: positions and arrival times can differ by a
-  few tenths of a block or a few ticks between takes. Re-record if a take is off.
+- **Routes.** Actors climb steps of one block, drop down up to three, open wooden and copper doors
+  and gates, and swim ashore when they fall in. They don't climb ladders, cross water, jump over
+  gaps or use iron doors. Where no way leads, they go as near as they get and the log says so.
+- **Marks are not exact.** They stop like people do: usually within 0.4 blocks. An idling actor
+  steps about and can end up a block from where they arrived.
+- **Not perfect doubles.** A classifier can still often tell them from people after watching them
+  run for three seconds; see [FINDINGS.md](FINDINGS.md#do-they-move-like-players).
 - One action per actor at a time; overworld only; Carpet must be installed on the server or
   singleplayer world that records.
+
+The numbers that shape all this (how fast they let go of the keys, how often they glance at
+someone, how far they lean) are at the top of [`stage.sc`](scarpet/stage.sc) with a comment each.
