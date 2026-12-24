@@ -1,3 +1,3 @@
-# 10.5 s: Alex hops and answers.
-player Alex jump
-script in stage run say('Alex', 'Thanks! Took me all week.')
+# Alex hops and answers.
+script in stage run gesture('Alex', 'jump')
+script in stage run say('Alex', 'ty! took me all week')

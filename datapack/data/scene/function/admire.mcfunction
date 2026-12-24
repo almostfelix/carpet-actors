@@ -1,2 +1,2 @@
-# 12 s: Steve looks up at the base.
-script in stage run turn_to('Steve', [6, -55, 0], 25)
+# Steve looks up at the roof.
+script in stage run turn_to('Steve', [7, -55, 0], 25)
