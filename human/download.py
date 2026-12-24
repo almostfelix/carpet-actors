@@ -1,7 +1,9 @@
 """Downloads a list of recordings and keeps only how the player moved.
 
-    python download.py library.txt clips/library      (2.4 GB, for build_library.py)
-    python download.py held_out.txt clips/held_out    (1.6 GB, for detect.py)
+    python download.py library.txt clips/library        2.4 GB, for build_library.py
+    python download.py held_out.txt clips/held_out      1.6 GB, for detect.py: other sessions,
+                                                        mostly of the people in library.txt
+    python download.py strangers.txt clips/strangers    0.8 GB, for detect.py: other people
 
 The recordings are what contractors played for OpenAI's Video PreTraining project, a few megabytes of
 JSON lines each. What is kept of them (see COLUMNS in recordings.py) is about 60 KB each. Files that

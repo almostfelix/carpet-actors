@@ -1,11 +1,15 @@
 """Measures how well a classifier can tell actors from real players by the way they travel.
 
     python detect.py clips/held_out tracks.csv [more.csv ...]
+    python detect.py clips/held_out clips/strangers
 
 Prints the area under the ROC curve: 0.5 means the classifier cannot tell them apart, 1.0 that it
 always can. The range behind it is how far chance could have moved it. "file" judges the tracks as
 they are, "viewer" only what another player's client gets to see: every second tick, angles in steps
-of 1/256 turn. The players must not be the ones the actors' movements were taken from.
+of 1/256 turn. Don't use the recordings that the actors' movements were taken from.
+
+People differ, too. The second form compares two groups of players with each other, which shows how
+low a score can be expected to get.
 
 A track file has one row per actor and tick with at least the columns actor, x, y, z, yaw and pitch,
 like the one RecordStagedSceneGameTest writes. With the columns goal_x and goal_z it also judges the
@@ -14,6 +18,7 @@ middle of a run and the last blocks before the goal separately. Actors and playe
 """
 import csv
 import sys
+from pathlib import Path
 
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
@@ -132,22 +137,27 @@ def tell_apart(people, actors, viewer):
     return roc_auc_score(y, guess), *np.percentile(scores, (5, 95))
 
 
+def report(name, people, others):
+    scores = ["{} {:.2f} ({:.2f}-{:.2f})".format(kind, *tell_apart(people, others, kind == "viewer"))
+              for kind in ("file", "viewer")]
+    print(f"{name}: {len(others[0])} windows, {', '.join(scores)}")
+
+
 def main():
     clips, files = sys.argv[1], sys.argv[2:]
     rng = np.random.default_rng(3)
     people = human_windows(clips, rng)
-    print(f"{len(people[0])} windows of real players")
+    print(f"{len(people[0])} windows from {len(set(people[1]))} recordings of real players, compared with")
+    if Path(files[0]).is_dir():
+        return report("other players", people, human_windows(files[0], rng))
     phases = ("all", "mid-run", "arriving") if "goal_x" in next(tracks(files)) else ("all",)
     for phase in phases:
         windows, actors = actor_windows(files, phase)
         if len(windows) < 25:
-            print(f"{phase}: only {len(windows)} windows of actors, record more")
+            print(f"actors, {phase}: only {len(windows)} windows, record more")
             continue
         chosen = rng.permutation(len(windows))[:2 * len(people[0])]
-        staged = [windows[i] for i in chosen], [actors[i] for i in chosen]
-        scores = ["{} {:.2f} ({:.2f}-{:.2f})".format(name, *tell_apart(people, staged, name == "viewer"))
-                  for name in ("file", "viewer")]
-        print(f"{phase}: {len(chosen)} windows of actors, {', '.join(scores)}")
+        report(f"actors, {phase}", people, ([windows[i] for i in chosen], [actors[i] for i in chosen]))
 
 
 if __name__ == "__main__":
