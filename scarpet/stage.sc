@@ -264,7 +264,7 @@ _body(actor, p) -> (
             'path' -> [], 'at' -> 0, 'rest' -> 0,           // mouse: movement per tick, then ticks at rest
             'strafe' -> [],                                 // recorded strafe key per tick of that movement
             'w' -> 0, 'a' -> 0, 'sprint' -> false, 'sneak' -> false, 'space' -> 0, 'duck' -> false,
-            'queue' -> [], 'glanced' -> -1000, 'dodged' -> -1000, 'tick' -> 0,
+            'queue' -> [], 'glanced' -> -1000, 'dodged' -> -1000, 'careful' -> 0, 'tick' -> 0,
             'pos' -> query(p, 'pos'), 'vx' -> 0, 'vz' -> 0, 'v' -> 0
         };
         b:'rest' = floor(rand(5, own));
@@ -449,7 +449,7 @@ _play_travel(p, b, heading, goal_d) -> (
     way = b:'yaw' + _sum(rec:2) * global_unit * side;
     reach = min(goal_d, 1.5 + max(0.2, b:'v') * (length(path) + rec:4));
     [x, y, z] = b:'pos';
-    if(!_clear(x, y, z, x - reach * sin(way), z + reach * cos(way)), return(false));
+    if(!_clear(x, y, z, x - reach * sin(way), z + reach * cos(way), 0.35), return(false));
     _move_mouse(b, path, rec:4, map(range(length(path) + rec:4), _strafe_at(rec, side, _)));
     true
 );
@@ -483,11 +483,11 @@ _tick_walk(p, b, task) -> (
         task:'since' = 0;
         return(null)
     );
-    _mind_water(task, x, y, z);
+    _mind_water(p, task, x, y, z);
     if(!_find_way(b, task, task:'target', task:'strayed'), return(null));
     [gx, gz, last] = _next_point(b, task, tx, tz);
     // Off the route far enough to lose sight of the next point? Then plan again from here.
-    task:'strayed' = b:'tick' % 20 == 0 && !task:'wet' && query(p, 'on_ground') && !_clear(x, y, z, gx, gz);
+    task:'strayed' = b:'tick' % 20 == 0 && !task:'wet' && query(p, 'on_ground') && !_clear(x, y, z, gx, gz, 0.3);
     _travel(p, b, task, gx, gz, if(last, d, _dist(x, z, gx, gz)), last);
     if(task:'stuck' > 30,
         // No headway: look for another way from here, a few times at most.
@@ -528,7 +528,7 @@ _tick_follow(p, b, task) -> (
     if(task:'moving' && gap < 0.2, task:'moving' = false; _keys(b, 0, 0, false, false));
     if(task:'moving',
         task:'gait' = if(gap > 3.5, 'sprint', gap < 1.5, 'walk', task:'gait');
-        _mind_water(task, x, y, z);
+        _mind_water(p, task, x, y, z);
         // The leader keeps moving: look for a new way around things about once a second.
         if(!_find_way(b, task, [ox, oy, oz], b:'tick' % 20 == 0), return(null));
         [gx, gz, last] = _next_point(b, task, ox, oz);
@@ -542,8 +542,8 @@ _tick_follow(p, b, task) -> (
 _above(x, y, z, tx, tz) -> (level = _floor(tx, y, tz); level == null || level > floor(y + 0.5));
 
 // Fell into water: swim straight on, and plan again once ashore.
-_mind_water(task, x, y, z) -> (
-    wet = liquid([floor(x), floor(y + 0.2), floor(z)]);
+_mind_water(p, task, x, y, z) -> (
+    wet = liquid([floor(x), floor(y + 0.2), floor(z)]) || (task:'wet' && !query(p, 'on_ground'));
     if(
         wet, task:'route' = []; task:'search' = null,
         task:'wet', delete(task, 'route')
@@ -580,12 +580,15 @@ _travel(p, b, task, tx, tz, d, mark) -> (
 
     if(!task:'going', if(task:'t' > task:'delay' && abs(off) < task:'lead', task:'going' = true));
     if(!task:'going', return());
-    if(ahead == 'edge' && (abs(off) > 25 || abs(off) < 5),
-        // Not over that edge: wait until the view has come round, or for another way.
-        _keys(b, 0, 0, false, false);
-        if(abs(off) < 5, task:'strayed' = true);
-        task:'stuck' += 1;
-        return()
+    if(ahead == 'edge',
+        safe = _floor(x - 0.7 * sin(heading), y, z + 0.7 * cos(heading)) != null;
+        if(!safe || abs(off) > 25,
+            // Not over that edge: brake, then wait until the view has come round or for another way.
+            _keys(b, if(b:'v' > 0.15, -1, 0), 0, false, false);
+            if(!safe, task:'strayed' = true);
+            task:'stuck' += 1;
+            return()
+        )
     );
     task:'run' += 1;
 
@@ -595,7 +598,7 @@ _travel(p, b, task, tx, tz, d, mark) -> (
     w = 1;
     if(b:'aside', strafe = if(abs(off) < 20, 0, off > 0, 1, -1));
     if(ahead == 'edge', strafe = if(off > 0, 1, -1));
-    sprint = task:'gait' == 'sprint' && task:'run' > task:'sprint_after' && !task:'climb';
+    sprint = task:'gait' == 'sprint' && task:'run' > task:'sprint_after' && !task:'climb' && b:'tick' > b:'careful';
     // Nobody can sneak down a ledge: stand up for it.
     sneak = task:'gait' == 'sneak' && !_ledge_ahead(x, y, z, heading);
     _keys(b, w, strafe, sprint, sneak);
@@ -648,13 +651,15 @@ _jump_along(p, b, task, x, y, z, d) -> (
     if(!on_ground || b:'space' > 0, return());
     way = if(b:'v' > 0.05, atan2(-b:'vx', b:'vz'), b:'yaw');
     if(_step_ahead(x, y, z, way, if(b:'sprint', 1.4, b:'sneak', 0.5, 1.0)) || task:'stuck' % 14 == 3,
+        // At a run they would fly right over a narrow ledge: slow down for it.
+        if(b:'sprint' && !_clear(x, y, z, x - 4 * sin(way), z + 4 * cos(way), 0.2), b:'careful' = b:'tick' + 12; return());
         task:'jumps' += 1;
         return(_space(b, 1))
     );
     if(task:'gait' == 'sprint' && task:'run' > 8 && d > 5 && _rnd(b) < 0.011 * b:'energy',
         hold = min(_pick(b, [1, 1, 1, 1, 1, 14, 26, 38, 50]), 12 * floor((d - 4) / 3.4));
         far = 4.5 + 3.4 * floor(hold / 12);
-        if(_clear(x, y, z, x - far * sin(way), z + far * cos(way)),
+        if(_clear(x, y, z, x - far * sin(way), z + far * cos(way), 0.35),
             task:'jumps' += 1;
             _space(b, hold)
         )
@@ -722,13 +727,14 @@ _floor(x, y, z) -> (
     level
 );
 
-// True when a straight run from here to (tx, tz) stays on ground they can walk, shoulders included.
-_clear(x, y, z, tx, tz) -> (
+// True when a straight run from here to (tx, tz) stays on ground they can walk, with this much room
+// to both sides. Shoulders take 0.3.
+_clear(x, y, z, tx, tz, room) -> (
     d = _dist(x, z, tx, tz);
     if(d < 0.1, return(true));
     steps = ceil(d / 0.5);
     [sx, sz] = [(tx - x) / steps, (tz - z) / steps];
-    [wx, wz] = [(z - tz) / d * 0.35, (tx - x) / d * 0.35];
+    [wx, wz] = [(z - tz) / d * room, (tx - x) / d * room];
     [height, lowest] = [y, y];
     loop(steps,
         [cx, cz] = [x + sx * (_ + 1), z + sz * (_ + 1)];
@@ -749,7 +755,7 @@ _clear(x, y, z, tx, tz) -> (
 _find_way(b, task, target, again) -> (
     if(task:'search' == null && (again || !has(task, 'route')),
         [x, y, z] = b:'pos';
-        if(_clear(x, y, z, target:0, target:2), task:'route' = []; return(true));
+        if(_clear(x, y, z, target:0, target:2, 0.6), task:'route' = []; return(true));
         task:'search' = _search(floor(x), floor(y + 0.5), floor(z), floor(target:0), floor(target:2))
     );
     if(task:'search' != null,
@@ -773,7 +779,7 @@ _next_point(b, task, tx, tz) -> (
     route = task:'route';
     [x, y, z] = b:'pos';
     if(length(route) > 1 && b:'tick' % 3 == 0,
-        while(length(route) > 1 && _clear(x, y, z, route:1:0, route:1:2), 8, delete(route, 0)));
+        while(length(route) > 1 && _clear(x, y, z, route:1:0, route:1:2, 0.6), 8, delete(route, 0)));
     if(length(route) > 1 && _dist(x, z, route:0:0, route:0:2) < 0.6, delete(route, 0));
     if(length(route) < 2, [tx, tz, true], [route:0:0, route:0:2, false])
 );
@@ -957,7 +963,7 @@ _room(x, y, z, yaw, keys, d, home) -> (
     [sx, sz] = [-sin(way), cos(way)];
     if(_dist(x + d * sx, z + d * sz, home:0, home:2) > 0.9, return(false));
     [tx, tz] = [x + (d + 0.35) * sx, z + (d + 0.35) * sz];
-    _floor(tx, y, tz) == floor(y + 0.5) && _clear(x, y, z, tx, tz)
+    _floor(tx, y, tz) == floor(y + 0.5) && _clear(x, y, z, tx, tz, 0.35)
 );
 
 // Scrolls to another filled hotbar slot and back.
