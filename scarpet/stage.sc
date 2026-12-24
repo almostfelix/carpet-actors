@@ -74,11 +74,13 @@ global_lean = 12;               // how far they lean off the straight line in th
 global_glances = 0.25;          // how readily travelling actors glance at someone they pass
 global_approach = 6;            // this close to the mark, aim for it instead of looking around
 global_wait_for_actor = 200;    // ticks an action waits for its actor to appear
+global_search = 400;            // blocks looked at per tick while finding a way, about 15 ms
 
 global_tasks = {};              // actor -> what they are doing
 global_bodies = {};             // actor -> mouse and keyboard state
 global_take = 1;               // the same take number gives the same performance
 global_next_id = 0;
+global_cells = global_search;
 
 // ---------------------------------------------------------------------------------------------
 // Recorded motion
@@ -194,7 +196,12 @@ status() -> (
 // ---------------------------------------------------------------------------------------------
 // Tick loop
 
-__on_tick() -> for(keys(global_tasks), _tick_task(_));
+__on_tick() -> (
+    // Everybody who is looking for a way shares what one tick can take.
+    searching = length(filter(values(global_tasks), _:'search' != null));
+    global_cells = floor(global_search / max(1, searching));
+    for(keys(global_tasks), _tick_task(_))
+);
 
 __on_close() -> for(keys(global_tasks), _cmd(_, 'stop'));
 
@@ -767,7 +774,7 @@ _find_way(b, task, target, again) -> (
         task:'search' = _search(floor(x), floor(y + 0.5), floor(z), floor(target:0), floor(target:2))
     );
     if(task:'search' != null,
-        found = _search_on(task:'search', 100);
+        found = _search_on(task:'search', global_cells);
         if(found != null,
             if(task:'kind' == 'walk' && !task:'search':'reached',
                 [px, py, pz] = found:(length(found) - 1);
