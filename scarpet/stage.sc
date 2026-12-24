@@ -68,7 +68,9 @@ __config() -> {
 // Tuning. Walking moves ~0.22 blocks/tick, sprinting ~0.28.
 global_coast = 1.2;             // ground friction: coasting distance ~= 1.2 x speed per tick
 global_miss = 0.45;             // step closer after stopping further than this from the mark
-global_purpose = 0.8;           // how much to avoid recordings that stray sideways, per block
+global_purpose = 13;            // how much to avoid recordings that stray sideways, per block per tick
+global_calm = 0.05;             // how much to prefer long recordings, per tick: few long ones were complete
+global_lean = 12;               // how far they lean off the straight line in the open, in degrees
 global_glances = 0.25;          // how readily travelling actors glance at someone they pass
 global_approach = 6;            // this close to the mark, aim for it instead of looking around
 global_wait_for_actor = 200;    // ticks an action waits for its actor to appear
@@ -264,7 +266,7 @@ _body(actor, p) -> (
             'path' -> [], 'at' -> 0, 'rest' -> 0,           // mouse: movement per tick, then ticks at rest
             'strafe' -> [],                                 // recorded strafe key per tick of that movement
             'w' -> 0, 'a' -> 0, 'sprint' -> false, 'sneak' -> false, 'space' -> 0, 'duck' -> false,
-            'queue' -> [], 'glanced' -> -1000, 'dodged' -> -1000, 'careful' -> 0, 'tick' -> 0,
+            'queue' -> [], 'glanced' -> -1000, 'dodged' -> -1000, 'careful' -> 0, 'lean' -> 0, 'tick' -> 0,
             'pos' -> query(p, 'pos'), 'vx' -> 0, 'vz' -> 0, 'v' -> 0
         };
         b:'rest' = floor(rand(5, own));
@@ -438,7 +440,9 @@ _play_travel(p, b, heading, goal_d) -> (
         if(list != null,
             [rec, side] = _pick(b, list);
             starts = _strafe_at(rec, side, 0);
-            cost = abs(rec:0 * side - offset) / 6 + abs(rec:1 - b:'pitch') / 8 + if(starts == b:'a', 0, 2.5) + rec:7 * global_purpose + _rnd(b) * 0.8;
+            ticks = length(rec:2) + rec:4;
+            cost = abs(rec:0 * side - offset) / 6 + abs(rec:1 - b:'pitch') / 8 + if(starts == b:'a', 0, 2.5)
+                + global_purpose * rec:7 / ticks - global_calm * ticks + _rnd(b) * 0.8;
             if(cost < best_cost, best = [rec, side]; best_cost = cost)
         )
     );
@@ -638,9 +642,13 @@ _plan_travel(p, b, task, heading, off, d, mark) -> (
     );
     if(mark && d < 3, return(_still(b, 3)));
     // Between obstacles there is no room to wander.
-    if(length(task:'route') > 1 && abs(off) > 10,
+    open = length(task:'route') < 2;
+    if(!open && abs(off) > 10,
         return(_move_mouse(b, _aim_mouse(b, heading, b:'pitch' + 2 * _gauss(b), 3), floor(_between(b, 1, 5)), [])));
-    if(!_play_travel(p, b, heading, d), _move_mouse(b, _aim_mouse(b, heading, b:'pitch', 3), 4, []))
+    // Nobody runs dead straight: lean a little to one side, then to the other.
+    b:'lean' = 0.6 * b:'lean' + 0.8 * global_lean * _gauss(b);
+    lean = if(open, b:'lean' * max(0, min(1, (d - 6) / 12)), 0);
+    if(!_play_travel(p, b, heading + lean, d), _move_mouse(b, _aim_mouse(b, heading, b:'pitch', 3), 4, []))
 );
 
 // Jumps up steps, and now and then just for the fun of it: mostly single jumps, sometimes a chain.
