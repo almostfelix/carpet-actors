@@ -499,7 +499,8 @@ _tick_walk(p, b, task) -> (
         return(null)
     );
     _mind_water(p, task, x, y, z);
-    if(!_find_way(b, task, task:'target', task:'strayed'), return(null));
+    if(task:'partly' && length(task:'route') < 2, task:'lost' += 1; delete(task, 'route'));
+    if(!_find_way(p, b, task, task:'target', task:'strayed'), return(null));
     [gx, gz, last, level] = _next_point(b, task, tx, tz);
     // Off the route far enough to lose sight of the next point? Then plan again from here.
     task:'strayed' = b:'tick' % 20 == 0 && !task:'wet' && query(p, 'on_ground') && !_leads_to(x, y, z, gx, gz, 0.3, level);
@@ -545,7 +546,7 @@ _tick_follow(p, b, task) -> (
         task:'gait' = if(gap > 3.5, 'sprint', gap < 1.5, 'walk', task:'gait');
         _mind_water(p, task, x, y, z);
         // The leader keeps moving: look for a new way around things about once a second.
-        if(!_find_way(b, task, [ox, oy, oz], b:'tick' % 20 == 0), return(null));
+        if(!_find_way(p, b, task, [ox, oy, oz], b:'tick' % 20 == 0), return(null));
         [gx, gz, last, level] = _next_point(b, task, ox, oz);
         _travel(p, b, task, gx, gz, if(last, gap + task:'distance', _dist(x, z, gx, gz)), false),
         _watch(p, b, task)
@@ -610,8 +611,8 @@ _travel(p, b, task, tx, tz, d, mark) -> (
             return()
         )
     );
-    // This close to the mark they would circle around it: stop, turn, then go on.
-    if(mark && d < 2.5 && abs(off) > 45, return(_keys(b, 0, 0, false, false)));
+    // This close to the mark or a corner they would circle around it: stop, turn, then go on.
+    if(d < 2.5 && abs(off) > 45 && (mark || length(task:'route') > 1), return(_keys(b, 0, 0, false, false)));
     task:'run' += 1;
 
     keys = b:'strafe';
@@ -827,8 +828,10 @@ _leads_to(x, y, z, tx, tz, room, level) -> (
 
 // Makes sure the task has a route: points to pass, none when the way is clear. False while still
 // looking for the first one. `again` looks for a new route and keeps to the old one meanwhile.
-_find_way(b, task, target, again) -> (
+_find_way(p, b, task, target, again) -> (
     if(task:'search' == null && (again || !has(task, 'route')),
+        // In the air there is no telling which level they are on.
+        if(!query(p, 'on_ground'), return(has(task, 'route')));
         [x, y, z] = b:'pos';
         // Without a floor at the target's height, any level will do.
         level = _floor(target:0, target:1, target:2);
@@ -838,7 +841,9 @@ _find_way(b, task, target, again) -> (
     if(task:'search' != null,
         found = _search_on(task:'search', global_cells);
         if(found != null,
-            if(task:'kind' == 'walk' && !task:'search':'reached',
+            // A long way round: go as far as they know, and look again from there.
+            task:'partly' = task:'search':'cut' && task:'lost' < 5;
+            if(task:'kind' == 'walk' && !task:'search':'reached' && !task:'partly',
                 [px, py, pz] = found:(length(found) - 1);
                 logger('warn', str('[stage] %s cannot get to %.1f %.1f %.1f, going to %.1f %.1f %.1f instead',
                     b:'actor', target:0, target:1, target:2, px, py, pz));
@@ -882,7 +887,11 @@ _search_on(s, cells) -> (
     done = s:'done';
     loop(cells,
         while(s:'low' <= s:'high' && length(open:(s:'low')) == 0, 100000, s:'low' += 1);
-        if(s:'low' > s:'high' || length(done) > 8000, s:'reached' = s:'best_h' == 0; return(_trace(s, s:'best')));
+        if(s:'low' > s:'high' || length(done) > 8000,
+            s:'reached' = s:'best_h' == 0;
+            s:'cut' = !s:'reached' && s:'low' <= s:'high';
+            return(_trace(s, s:'best'))
+        );
         bucket = open:(s:'low');
         cell = bucket:(length(bucket) - 1);
         delete(bucket, length(bucket) - 1);
