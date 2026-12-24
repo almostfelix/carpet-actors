@@ -475,17 +475,19 @@ _tick_walk(p, b, task) -> (
 
     // Let go of the keys when coasting from here ends up at the mark, or as near as it gets.
     [ex, ez] = [tx - x - b:'vx' * global_coast, tz - z - b:'vz' * global_coast];
-    past = ex * b:'vx' + ez * b:'vz' <= 0;
-    if(d < 0.3 || (task:'going' && d < 3 && b:'v' > 0.03 && ((past && d < 1.2) || sqrt(ex ^ 2 + ez ^ 2) < 0.12)),
+    past = d < 1.2 && ex * b:'vx' + ez * b:'vz' <= 0;
+    task:'climb' = d < 4 && _above(x, y, z, tx, tz);
+    if(d < 0.3 || (task:'going' && d < 3 && b:'v' > 0.03 && !task:'climb' && (past || sqrt(ex ^ 2 + ez ^ 2) < 0.12)),
         _keys(b, 0, 0, false, false);
         task:'phase' = 'stop';
         task:'since' = 0;
         return(null)
     );
+    _mind_water(task, x, y, z);
     if(!_find_way(b, task, task:'target', task:'strayed'), return(null));
     [gx, gz, last] = _next_point(b, task, tx, tz);
     // Off the route far enough to lose sight of the next point? Then plan again from here.
-    task:'strayed' = b:'tick' % 20 == 0 && query(p, 'on_ground') && !_clear(x, y, z, gx, gz);
+    task:'strayed' = b:'tick' % 20 == 0 && !task:'wet' && query(p, 'on_ground') && !_clear(x, y, z, gx, gz);
     _travel(p, b, task, gx, gz, if(last, d, _dist(x, z, gx, gz)), last);
     if(task:'stuck' > 30,
         // No headway: look for another way from here, a few times at most.
@@ -505,7 +507,9 @@ _tick_stop(p, b, task, d) -> (
     if(d > global_miss && task:'fixes' < 3,
         // Too far off: tap a key or two towards the mark, after a moment to notice.
         task:'fixes' += 1;
-        _step_towards(b, task:'target', floor(_between(b, 2, 7)));
+        [x, y, z] = b:'pos';
+        [tx, ty, tz] = task:'target';
+        if(d > 2 || _above(x, y, z, tx, tz), task:'phase' = 'go', _step_towards(b, task:'target', floor(_between(b, 2, 7))));
         return(null)
     );
     [x, y, z] = b:'pos';
@@ -524,6 +528,7 @@ _tick_follow(p, b, task) -> (
     if(task:'moving' && gap < 0.2, task:'moving' = false; _keys(b, 0, 0, false, false));
     if(task:'moving',
         task:'gait' = if(gap > 3.5, 'sprint', gap < 1.5, 'walk', task:'gait');
+        _mind_water(task, x, y, z);
         // The leader keeps moving: look for a new way around things about once a second.
         if(!_find_way(b, task, [ox, oy, oz], b:'tick' % 20 == 0), return(null));
         [gx, gz, last] = _next_point(b, task, ox, oz);
@@ -531,6 +536,19 @@ _tick_follow(p, b, task) -> (
         _watch(p, b, task)
     );
     null
+);
+
+// True when (tx, tz) nearby is up a step or more.
+_above(x, y, z, tx, tz) -> (level = _floor(tx, y, tz); level == null || level > floor(y + 0.5));
+
+// Fell into water: swim straight on, and plan again once ashore.
+_mind_water(task, x, y, z) -> (
+    wet = liquid([floor(x), floor(y + 0.2), floor(z)]);
+    if(
+        wet, task:'route' = []; task:'search' = null,
+        task:'wet', delete(task, 'route')
+    );
+    task:'wet' = wet
 );
 
 // One tick of running towards (tx, tz), d blocks away. `mark` is true when it has to end exactly there.
@@ -549,9 +567,10 @@ _travel(p, b, task, tx, tz, d, mark) -> (
         _still(b, task:'delay')
     );
 
-    danger = task:'going' && abs(off) > 5 && query(p, 'on_ground') && _danger(b, x, y, z);
+    ahead = if(task:'going' && !task:'wet' && query(p, 'on_ground'), _ahead(b, x, y, z, d), null);
     if(
-        danger && b:'tick' > b:'dodged' + 6,
+        // Running at something while looking elsewhere: look where to go, now.
+        ahead != null && abs(off) > 5 && b:'tick' > b:'dodged' + 6,
             b:'dodged' = b:'tick';
             b:'aside' = false;
             _move_mouse(b, _aim_mouse(b, heading, b:'pitch' + 2 * _gauss(b), 2), 1, []),
@@ -560,27 +579,39 @@ _travel(p, b, task, tx, tz, d, mark) -> (
     );
 
     if(!task:'going', if(task:'t' > task:'delay' && abs(off) < task:'lead', task:'going' = true));
-    // Not off that edge: wait until the view has come round.
-    if(danger && abs(off) > 25, _keys(b, 0, 0, false, false));
-    if(!task:'going' || (danger && abs(off) > 25), return());
+    if(!task:'going', return());
+    if(ahead == 'edge' && (abs(off) > 25 || abs(off) < 5),
+        // Not over that edge: wait until the view has come round, or for another way.
+        _keys(b, 0, 0, false, false);
+        if(abs(off) < 5, task:'strayed' = true);
+        task:'stuck' += 1;
+        return()
+    );
     task:'run' += 1;
 
     keys = b:'strafe';
     strafe = if(mark && d < 3, 0, b:'at' < length(keys), keys:(b:'at'), 0);
-    // Looking aside at something: strafe against it to stay on course.
+    // Looking aside at something, or too close to an edge: strafe back on course.
     w = 1;
     if(b:'aside', strafe = if(abs(off) < 20, 0, off > 0, 1, -1));
-    sprint = task:'gait' == 'sprint' && task:'run' > task:'sprint_after';
+    if(ahead == 'edge', strafe = if(off > 0, 1, -1));
+    sprint = task:'gait' == 'sprint' && task:'run' > task:'sprint_after' && !task:'climb';
     // Nobody can sneak down a ledge: stand up for it.
     sneak = task:'gait' == 'sneak' && !_ledge_ahead(x, y, z, heading);
     _keys(b, w, strafe, sprint, sneak);
     _jump_along(p, b, task, x, y, z, d)
 );
 
-// True when the next few steps lead off an edge, into water or against a wall.
-_danger(b, x, y, z) -> (
-    _floor(x + 3 * b:'vx', y, z + 3 * b:'vz') == null
-        || _floor(x - 0.6 * sin(b:'yaw'), y, z + 0.6 * cos(b:'yaw')) == null
+// What the next few steps lead to: 'wall', 'edge' (a drop, water, something that hurts) or null.
+_ahead(b, x, y, z, d) -> (
+    reach = min(0.6, d);
+    found = null;
+    for([[3 * b:'vx', 3 * b:'vz'], [-reach * sin(b:'yaw'), reach * cos(b:'yaw')]],
+        if(found != 'edge' && _floor(x + _:0, y, z + _:1) == null,
+            [bx, by, bz] = [floor(x + _:0), floor(y + 0.5), floor(z + _:1)];
+            found = if(_solid([bx, by, bz]) || _solid([bx, by + 1, bz]), 'wall', 'edge'))
+    );
+    found
 );
 
 _plan_travel(p, b, task, heading, off, d, mark) -> (
@@ -613,6 +644,7 @@ _plan_travel(p, b, task, heading, off, d, mark) -> (
 _jump_along(p, b, task, x, y, z, d) -> (
     on_ground = query(p, 'on_ground');
     task:'stuck' = if(task:'run' > 5 && b:'v' < 0.03, task:'stuck' + 1, max(0, task:'stuck' - 2));
+    if(task:'wet' && b:'space' == 0, return(_space(b, 20)));
     if(!on_ground || b:'space' > 0, return());
     way = if(b:'v' > 0.05, atan2(-b:'vx', b:'vz'), b:'yaw');
     if(_step_ahead(x, y, z, way, if(b:'sprint', 1.4, b:'sneak', 0.5, 1.0)) || task:'stuck' % 14 == 3,
@@ -765,7 +797,7 @@ _search_on(s, cells) -> (
     done = s:'done';
     loop(cells,
         while(s:'low' <= s:'high' && length(open:(s:'low')) == 0, 100000, s:'low' += 1);
-        if(s:'low' > s:'high' || length(done) > 3000, return(_trace(s, s:'best')));
+        if(s:'low' > s:'high' || length(done) > 3000, s:'reached' = s:'best_h' == 0; return(_trace(s, s:'best')));
         bucket = open:(s:'low');
         cell = bucket:(length(bucket) - 1);
         delete(bucket, length(bucket) - 1);
