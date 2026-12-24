@@ -23,9 +23,15 @@
 //   script in stage run gesture('Steve', 'nod')
 //
 // Each actor runs one action at a time; starting a new one replaces the current one, and when one ends
-// the actor idles. Only cues to look, idle or type wait for a walk_to to arrive first. Actions on an
-// actor that has not finished spawning yet wait for it (up to 10 s).
+// the actor idles: looks around, fidgets and steps about, up to a block or so from where they were. Only
+// cues to look, idle or type wait for a walk_to to arrive first. Actions on an actor that has not
+// finished spawning yet wait for it (up to 10 s).
 // Everything runs in the overworld. Results go to the server log with a "[stage]" prefix.
+//
+// Actors find their own way: around things, up steps and stairs, through doors and gates that open by
+// hand, and ashore when they fall into water. They do not climb ladders, cross water or jump over gaps.
+// The height of a target counts, so upstairs and downstairs are different places; without a floor at
+// that height any floor will do. Where no way leads, they go as near as they get and the log says so.
 //
 // How it works: real players do not turn smoothly. They move the mouse in short strokes and hold the
 // view still in between, run where they look, and correct with the strafe keys. Actors do the same
@@ -86,8 +92,9 @@ global_cells = global_search;
 // Recorded motion
 
 global_human = read_file('human', 'json');
+global_missing = 'scripts/stage.data/human.json is missing: copy the stage.data folder next to stage.sc';
 if(global_human == null,
-    logger('error', '[stage] scripts/stage.data/human.json is missing: copy the stage.data folder next to stage.sc'));
+    logger('error', '[stage] ' + global_missing));
 global_unit = global_human:'unit';
 global_travel = {};             // view offset / 6 degrees -> [[recording, 1 or -1 when mirrored], ...]
 global_small = [];              // idle recordings that barely move the view
@@ -153,6 +160,7 @@ idle(actor) -> (
 gesture(actor, name) -> (
     p = player(actor);
     if(p == null, throw('stage: no player called ' + actor));
+    if(global_human == null, throw('stage: ' + global_missing));
     _gesture(p, _body(actor, p), name);
     null
 );
@@ -206,6 +214,7 @@ __on_tick() -> (
 __on_close() -> for(keys(global_tasks), _cmd(_, 'stop'));
 
 _start(actor, task) -> (
+    if(global_human == null, throw('stage: ' + global_missing));
     global_next_id += 1;
     task:'id' = global_next_id;
     task:'missing' = 0;
