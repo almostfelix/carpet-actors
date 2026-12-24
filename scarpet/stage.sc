@@ -488,9 +488,11 @@ _tick_walk(p, b, task) -> (
     [ex, ez] = [tx - x - b:'vx' * global_coast, tz - z - b:'vz' * global_coast];
     past = d < 1.2 && ex * b:'vx' + ez * b:'vz' <= 0;
     climb = d < 4 && _above(x, y, z, tx, tz);
+    storey = _floor(tx, ty, tz);
+    elsewhere = storey != null && abs(y - storey) > 1.6;
     // No sprinting onto a mark that is higher or lower than the ground here.
     task:'slow' = d < 4 && _floor(tx, y, tz) != floor(y + 0.5);
-    if(d < 0.3 || (task:'going' && d < 3 && b:'v' > 0.03 && !climb && (past || sqrt(ex ^ 2 + ez ^ 2) < 0.12)),
+    if(!elsewhere && (d < 0.3 || (task:'going' && d < 3 && b:'v' > 0.03 && !climb && (past || sqrt(ex ^ 2 + ez ^ 2) < 0.12))),
         _keys(b, 0, 0, false, false);
         task:'phase' = 'stop';
         task:'since' = 0;
@@ -498,9 +500,9 @@ _tick_walk(p, b, task) -> (
     );
     _mind_water(p, task, x, y, z);
     if(!_find_way(b, task, task:'target', task:'strayed'), return(null));
-    [gx, gz, last] = _next_point(b, task, tx, tz);
+    [gx, gz, last, level] = _next_point(b, task, tx, tz);
     // Off the route far enough to lose sight of the next point? Then plan again from here.
-    task:'strayed' = b:'tick' % 20 == 0 && !task:'wet' && query(p, 'on_ground') && !_clear(x, y, z, gx, gz, 0.3);
+    task:'strayed' = b:'tick' % 20 == 0 && !task:'wet' && query(p, 'on_ground') && !_leads_to(x, y, z, gx, gz, 0.3, level);
     _travel(p, b, task, gx, gz, if(last, d, _dist(x, z, gx, gz)), last);
     if(task:'stuck' > 30,
         // No headway: look for another way from here, a few times at most.
@@ -544,7 +546,7 @@ _tick_follow(p, b, task) -> (
         _mind_water(p, task, x, y, z);
         // The leader keeps moving: look for a new way around things about once a second.
         if(!_find_way(b, task, [ox, oy, oz], b:'tick' % 20 == 0), return(null));
-        [gx, gz, last] = _next_point(b, task, ox, oz);
+        [gx, gz, last, level] = _next_point(b, task, ox, oz);
         _travel(p, b, task, gx, gz, if(last, gap + task:'distance', _dist(x, z, gx, gz)), false),
         _watch(p, b, task)
     );
@@ -766,11 +768,11 @@ _floor(x, y, z) -> (
 // True when they can stand at (x, z), and not lower than `low`.
 _footing(x, y, z, low) -> (level = _floor(x, y, z); level != null && level >= low);
 
-// True when a straight run from here to (tx, tz) stays on ground they can walk, with this much room
-// to both sides. Shoulders take 0.3.
+// Whether a straight run from here to (tx, tz) stays on ground they can walk, with this much room to
+// both sides (shoulders take 0.3): false, or [the level it ends on].
 _clear(x, y, z, tx, tz, room) -> (
     d = _dist(x, z, tx, tz);
-    if(d < 0.1, return(true));
+    if(d < 0.1, return([floor(y + 0.5)]));
     steps = ceil(d / 0.5);
     [sx, sz] = [(tx - x) / steps, (tz - z) / steps];
     [wx, wz] = [(z - tz) / d * room, (tx - x) / d * room];
@@ -786,7 +788,13 @@ _clear(x, y, z, tx, tz, room) -> (
         height = max(left, right);
         lowest = min(left, right)
     );
-    true
+    [height]
+);
+
+// The same, and it ends on this level (null: any).
+_leads_to(x, y, z, tx, tz, room, level) -> (
+    way = _clear(x, y, z, tx, tz, room);
+    way && (level == null || way:0 == level)
 );
 
 // Makes sure the task has a route: points to pass, none when the way is clear. False while still
@@ -794,8 +802,10 @@ _clear(x, y, z, tx, tz, room) -> (
 _find_way(b, task, target, again) -> (
     if(task:'search' == null && (again || !has(task, 'route')),
         [x, y, z] = b:'pos';
-        if(_clear(x, y, z, target:0, target:2, 0.6), task:'route' = []; return(true));
-        task:'search' = _search(floor(x), floor(y + 0.5), floor(z), floor(target:0), floor(target:2))
+        // Without a floor at the target's height, any level will do.
+        level = _floor(target:0, target:1, target:2);
+        if(_leads_to(x, y, z, target:0, target:2, 0.6, level), task:'route' = []; return(true));
+        task:'search' = _search([floor(x), floor(y + 0.5), floor(z)], [floor(target:0), level, floor(target:2)])
     );
     if(task:'search' != null,
         found = _search_on(task:'search', global_cells);
@@ -818,26 +828,28 @@ _next_point(b, task, tx, tz) -> (
     route = task:'route';
     [x, y, z] = b:'pos';
     if(length(route) > 1 && b:'tick' % 3 == 0,
-        while(length(route) > 1 && _clear(x, y, z, route:1:0, route:1:2, 0.6), 8, delete(route, 0)));
+        while(length(route) > 1 && _leads_to(x, y, z, route:1:0, route:1:2, 0.6, route:1:1), 8, delete(route, 0)));
     if(length(route) > 1 && _dist(x, z, route:0:0, route:0:2) < 0.6, delete(route, 0));
-    if(length(route) < 2, [tx, tz, true], [route:0:0, route:0:2, false])
+    if(length(route) < 2, [tx, tz, true, null], [route:0:0, route:0:2, false, route:0:1])
 );
 
 // A* over block columns, spread over several ticks. Cells waiting to be visited are kept in lists by
 // estimated total cost, in tenths of a block.
-_search(x, y, z, gx, gz) -> (
-    start = [x, y, z];
-    h = _estimate(x, z, gx, gz);
-    {'goal' -> [gx, gz], 'open' -> {h -> [start]}, 'low' -> h, 'high' -> h, 'cost' -> {start -> 0}, 'from' -> {},
+_search(start, goal) -> (
+    h = _estimate(start, goal);
+    {'goal' -> goal, 'open' -> {h -> [start]}, 'low' -> h, 'high' -> h, 'cost' -> {start -> 0}, 'from' -> {},
         'done' -> {}, 'best' -> start, 'best_h' -> h, 'reached' -> false}
 );
-_estimate(x, z, gx, gz) -> ([dx, dz] = [abs(gx - x), abs(gz - z)]; 10 * max(dx, dz) + 4 * min(dx, dz));
+_estimate(cell, goal) -> (
+    [dx, dz] = [abs(goal:0 - cell:0), abs(goal:2 - cell:2)];
+    10 * max(dx, dz) + 4 * min(dx, dz) + if(goal:1 == null, 0, 6 * abs(goal:1 - cell:1))
+);
 
 global_sides = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
 // Visits some more cells. Null while undecided, else the route: to the goal, or as near as it gets.
 _search_on(s, cells) -> (
-    [gx, gz] = s:'goal';
+    [gx, gy, gz] = s:'goal';
     open = s:'open';
     done = s:'done';
     loop(cells,
@@ -849,7 +861,7 @@ _search_on(s, cells) -> (
         if(has(done, cell), continue());
         done += cell;
         [cx, cy, cz] = cell;
-        if(cx == gx && cz == gz, s:'reached' = true; return(_trace(s, cell)));
+        if(cx == gx && cz == gz && (gy == null || cy == gy), s:'reached' = true; return(_trace(s, cell)));
         cost = s:'cost':cell;
         low = _solid([cx, cy + 2, cz]);   // no headroom to jump from here
         around = map(global_sides, level = _floor(cx + _:0 + 0.5, cy, cz + _:1 + 0.5); if(low && level > cy, null, level));
@@ -874,7 +886,7 @@ _reach(s, from, cell, cost) -> (
     if(known != null && known <= cost, return());
     s:'cost':cell = cost;
     s:'from':cell = from;
-    h = _estimate(cell:0, cell:2, s:'goal':0, s:'goal':1);
+    h = _estimate(cell, s:'goal');
     if(h < s:'best_h', s:'best' = cell; s:'best_h' = h);
     f = cost + h;
     open = s:'open';
