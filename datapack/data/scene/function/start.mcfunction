@@ -8,8 +8,8 @@
 function scene:set
 
 # Actors: fake players named after real Minecraft accounts (that account's skin is used).
-player Steve spawn at -14 -60 -6 facing -73 0 in minecraft:overworld in survival
-player Alex spawn at -10 -60 12 facing -133 0 in minecraft:overworld in survival
+player Steve spawn at -16 -60 -6 facing -120 5 in minecraft:overworld in survival
+player Alex spawn at -9 -60 13 facing 160 10 in minecraft:overworld in survival
 
 schedule function scene:walk 40t
 schedule function scene:greet 120t
