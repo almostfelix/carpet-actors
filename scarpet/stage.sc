@@ -580,7 +580,9 @@ _travel(p, b, task, tx, tz, d, mark) -> (
         _still(b, task:'delay')
     );
 
-    ahead = if(task:'going' && !task:'wet' && query(p, 'on_ground'), _ahead(b, x, y, z, d), null);
+    // Along a planned way, dropping further than the next point needs is falling off it.
+    low = if(length(task:'route') > 0, min(floor(y + 0.5), task:'route':0:1) - 1, -1000);
+    ahead = if(task:'going' && !task:'wet' && query(p, 'on_ground'), _ahead(b, x, y, z, d, low), null);
     if(
         // Running at something while looking elsewhere: look where to go, now.
         ahead != null && abs(off) > 5 && b:'tick' > b:'dodged' + 6,
@@ -594,15 +596,20 @@ _travel(p, b, task, tx, tz, d, mark) -> (
     if(!task:'going', if(task:'t' > task:'delay' && abs(off) < task:'lead', task:'going' = true));
     if(!task:'going', return());
     if(ahead == 'edge',
-        safe = _floor(x - 0.7 * sin(heading), y, z + 0.7 * cos(heading)) != null;
+        safe = _footing(x - 0.7 * sin(heading), y, z + 0.7 * cos(heading), low);
         if(!safe || abs(off) > 25,
             // Not over that edge: brake, then wait until the view has come round or for another way.
-            _keys(b, if(b:'v' > 0.15, -1, 0), 0, false, false);
+            if(length(b:'queue') == 0,
+                _keys(b, if(b:'v' > 0.15, -1, 0), 0, false, false);
+                if(b:'v' < 0.03, _step_back(b, x, y, z))
+            );
             if(!safe, task:'strayed' = true);
             task:'stuck' += 1;
             return()
         )
     );
+    // This close to the mark they would circle around it: stop, turn, then go on.
+    if(mark && d < 2.5 && abs(off) > 45, return(_keys(b, 0, 0, false, false)));
     task:'run' += 1;
 
     keys = b:'strafe';
@@ -619,15 +626,23 @@ _travel(p, b, task, tx, tz, d, mark) -> (
 );
 
 // What the next few steps lead to: 'wall', 'edge' (a drop, water, something that hurts) or null.
-_ahead(b, x, y, z, d) -> (
+_ahead(b, x, y, z, d, low) -> (
     reach = min(0.6, d);
     found = null;
     for([[3 * b:'vx', 3 * b:'vz'], [-reach * sin(b:'yaw'), reach * cos(b:'yaw')]],
-        if(found != 'edge' && _floor(x + _:0, y, z + _:1) == null,
+        if(found != 'edge' && !_footing(x + _:0, y, z + _:1, low),
             [bx, by, bz] = [floor(x + _:0), floor(y + 0.5), floor(z + _:1)];
             found = if(_solid([bx, by, bz]) || _solid([bx, by + 1, bz]), 'wall', 'edge'))
     );
     found
+);
+
+// On the brink, with nothing under their middle: tap back to where they have firm ground.
+_step_back(b, x, y, z) -> (
+    here = floor(y + 0.5);
+    if(_floor(x, y, z) == here, return());
+    firm = first(map(range(8), [x + 0.4 * cos(45 * _), z + 0.4 * sin(45 * _)]), _floor(_:0, y, _:1) == here);
+    if(firm != null, _step_towards(b, [floor(firm:0) + 0.5, y, floor(firm:1) + 0.5], 0))
 );
 
 _plan_travel(p, b, task, heading, off, d, mark) -> (
@@ -669,7 +684,11 @@ _jump_along(p, b, task, x, y, z, d) -> (
     way = if(b:'v' > 0.05, atan2(-b:'vx', b:'vz'), b:'yaw');
     if(_step_ahead(x, y, z, way, if(b:'sprint', 1.4, b:'sneak', 0.5, 1.0)) || task:'stuck' % 14 == 3,
         // At a run they would fly right over a narrow ledge: slow down for it.
-        if(b:'sprint' && !_clear(x, y, z, x - 4 * sin(way), z + 4 * cos(way), 0.2), b:'careful' = b:'tick' + 12; return());
+        if(b:'sprint' && (!_clear(x, y, z, x - 4 * sin(way), z + 4 * cos(way), 0.2)
+                || !_footing(x - 3.5 * sin(way), y + 1, z + 3.5 * cos(way), floor(y + 0.5))),
+            b:'careful' = b:'tick' + 12;
+            return()
+        );
         task:'jumps' += 1;
         return(_space(b, 1))
     );
@@ -743,6 +762,9 @@ _floor(x, y, z) -> (
     if(level > by && (block_tags(under, 'fences') || block_tags(under, 'walls') || block_tags(under, 'fence_gates')), return(null));
     level
 );
+
+// True when they can stand at (x, z), and not lower than `low`.
+_footing(x, y, z, low) -> (level = _floor(x, y, z); level != null && level >= low);
 
 // True when a straight run from here to (tx, tz) stays on ground they can walk, with this much room
 // to both sides. Shoulders take 0.3.
