@@ -487,8 +487,10 @@ _tick_walk(p, b, task) -> (
     // Let go of the keys when coasting from here ends up at the mark, or as near as it gets.
     [ex, ez] = [tx - x - b:'vx' * global_coast, tz - z - b:'vz' * global_coast];
     past = d < 1.2 && ex * b:'vx' + ez * b:'vz' <= 0;
-    task:'climb' = d < 4 && _above(x, y, z, tx, tz);
-    if(d < 0.3 || (task:'going' && d < 3 && b:'v' > 0.03 && !task:'climb' && (past || sqrt(ex ^ 2 + ez ^ 2) < 0.12)),
+    climb = d < 4 && _above(x, y, z, tx, tz);
+    // No sprinting onto a mark that is higher or lower than the ground here.
+    task:'slow' = d < 4 && _floor(tx, y, tz) != floor(y + 0.5);
+    if(d < 0.3 || (task:'going' && d < 3 && b:'v' > 0.03 && !climb && (past || sqrt(ex ^ 2 + ez ^ 2) < 0.12)),
         _keys(b, 0, 0, false, false);
         task:'phase' = 'stop';
         task:'since' = 0;
@@ -609,7 +611,7 @@ _travel(p, b, task, tx, tz, d, mark) -> (
     w = 1;
     if(b:'aside', strafe = if(abs(off) < 20, 0, off > 0, 1, -1));
     if(ahead == 'edge', strafe = if(off > 0, 1, -1));
-    sprint = task:'gait' == 'sprint' && task:'run' > task:'sprint_after' && !task:'climb' && b:'tick' > b:'careful';
+    sprint = task:'gait' == 'sprint' && task:'run' > task:'sprint_after' && !task:'slow' && b:'tick' > b:'careful';
     // Nobody can sneak down a ledge: stand up for it.
     sneak = task:'gait' == 'sneak' && !_ledge_ahead(x, y, z, heading);
     _keys(b, w, strafe, sprint, sneak);
@@ -818,7 +820,7 @@ _search_on(s, cells) -> (
     done = s:'done';
     loop(cells,
         while(s:'low' <= s:'high' && length(open:(s:'low')) == 0, 100000, s:'low' += 1);
-        if(s:'low' > s:'high' || length(done) > 3000, s:'reached' = s:'best_h' == 0; return(_trace(s, s:'best')));
+        if(s:'low' > s:'high' || length(done) > 8000, s:'reached' = s:'best_h' == 0; return(_trace(s, s:'best')));
         bucket = open:(s:'low');
         cell = bucket:(length(bucket) - 1);
         delete(bucket, length(bucket) - 1);
