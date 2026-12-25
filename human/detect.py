@@ -12,9 +12,9 @@ were taken from.
 People differ, too. The second form compares two groups of players with each other, which shows how
 low a score can be expected to get.
 
-A track file has one row per actor and tick with at least the columns actor, x, y, z, yaw and pitch,
-with positions, angles in degrees and 20 ticks a second. With the columns goal_x and goal_z it also judges the
-middle of a run and the last blocks before the goal separately. Actors and players are compared over
+A track file is a CSV with one row per actor and tick and at least the columns actor, x, y, z, yaw and
+pitch (angles in degrees). With the columns goal_x and goal_z it also judges the middle of a run and
+the last blocks before the goal separately. Actors and players are compared over
 3 seconds on foot, forward on open, flat ground, so record a few dozen runs in a superflat world.
 """
 import csv

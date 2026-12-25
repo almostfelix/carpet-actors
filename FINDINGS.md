@@ -1,8 +1,8 @@
 # Findings
 
-**Carpet's fake players can be made to move much like people.** They
-walk, run, look around, open doors and wait like players do, stop within half a block of their marks,
-and repeat a performance exactly. No mod besides Carpet is needed.
+**Carpet's fake players can be made to move much like people.** They walk, run, look around, open
+doors and wait like players do, stop within half a block of their marks, and repeat a performance
+exactly. No mod besides Carpet is needed.
 
 Measured 2026-12-24 on Minecraft 26.1.2 with Carpet `26.1` (`fabric-carpet-26.1+v260402`). The demo
 scene is measured by a game test in [replay-mcp](https://github.com/almostfelix/replay-mcp)
