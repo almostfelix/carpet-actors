@@ -74,7 +74,7 @@ In the demo scene, recorded in the real game (from the server log):
 - **Following somebody** who runs zigzags in the open: 0.2 blocks off the leader's trail (0.8 in the worst
   tenth). It was 0.6 and 2.0 when followers still looked around and leaned like those who run by themselves.
   They go where the leader went and keep their eyes on the leader: 3° off on the tour of the demo scene while
-  the leader is in sight. Where a wall is coming up they look past it, which takes the view up to 48° off the
+  the leader is in sight. Where a wall is coming up they look past it, which takes the view up to 49° off the
   leader for about half a second at a corner of the house.
   Recorded mouse strokes do not work for this: the view stood still while the leader ran on, then whipped round
   by up to 58° in three ticks and bent the path with it. Followers now steer the view a little every tick, at
