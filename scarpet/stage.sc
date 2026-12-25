@@ -170,7 +170,8 @@ face(actor, other, ticks) -> (
 );
 
 follow(actor, other, distance) -> (
-    _start(actor, {'kind' -> 'follow', 'other' -> other, 'distance' -> distance, 'gait' -> 'walk', 'moving' -> false, 'narrow' -> 0, 'tracked' -> -1, 'alert' -> 0, 'last' -> [0, 0], 'jumps' -> 0, 'stuck' -> 0});
+    _start(actor, {'kind' -> 'follow', 'other' -> other, 'distance' -> distance, 'gait' -> 'walk', 'moving' -> false,
+        'narrow' -> 0, 'tracked' -> -1, 'alert' -> 0, 'last' -> [0, 0], 'jumps' -> 0, 'stuck' -> 0});
     null
 );
 
@@ -598,7 +599,12 @@ _track(p, b, task, o) -> (
         far >= 1 && query(o, 'on_ground'),
             task:'step' = [ox, oz];
             level = _floor(ox, oy, oz);
-            if(level != null, task:'route' += [ox, level, oz])
+            if(level != null,
+                // Back where they were before: no need to run that loop, too.
+                loop_at = first(range(length(task:'route')), [cx, cy, cz] = task:'route':_; cy == level && _dist(ox, oz, cx, cz) < 0.8);
+                if(loop_at != null, task:'route' = slice(task:'route', 0, loop_at));
+                task:'route' += [ox, level, oz]
+            )
     )
 );
 
