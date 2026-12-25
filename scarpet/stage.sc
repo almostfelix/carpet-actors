@@ -1,5 +1,5 @@
-// stage.sc: makes Carpet fake players ("actors") move and look around like real players, so scenes can
-// be staged for Replay Mod to record. Needs Carpet (https://github.com/gnembon/fabric-carpet), 26.1+.
+// stage.sc: makes Carpet fake players ("actors") move and look around like real players, for
+// videos, tests or a livelier world. Needs Carpet (https://github.com/gnembon/fabric-carpet), 26.1+.
 //
 // Install: copy stage.sc and the folder stage.data to <world>/scripts/, then `/script load stage`.
 //
