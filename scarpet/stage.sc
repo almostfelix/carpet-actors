@@ -6,7 +6,7 @@
 // Chat / command blocks:
 //   /stage walk_to <actor> <x y z> [walk|sprint|sneak]   go there, stops within ~0.6 blocks
 //   /stage turn_to <actor> <x y z> <ticks>               look at a point within <ticks>, then keep aiming at it
-//   /stage face <actor> <other> <ticks>                  look at another player within <ticks>, then hang out
+//   /stage face <actor> <other> <ticks>                  look at another player or a poi within <ticks>, then hang out
 //   /stage follow <actor> <other> <distance>             keep about <distance> blocks behind <other>
 //   /stage idle <actor>                                  hang out where they are
 //   /stage gesture <actor> <crouch|jump|nod|shake|punch> one gesture, on top of whatever they are doing
@@ -14,6 +14,8 @@
 //   /stage say <actor> <text>                            fake chat line "<Actor> text" to real players, at once
 //   /stage stop <actor>                                  cancel everything, release all keys, stand frozen
 //   /stage take <number>                                 same number, same performance; another number, a new one
+//   /stage poi <name> <x y z> [size]                     something worth looking at, reaching <size> blocks around there
+//   /stage forget <name>                                 no longer worth looking at
 //   /stage status                                        list running actions
 //
 // Datapack functions are parsed before this app registers /stage, so they must call the same
@@ -21,12 +23,16 @@
 //   script in stage run walk_to('Steve', [1.5, -60, -1.2], 'sprint')
 //   script in stage run face('Steve', 'Alex', 15)
 //   script in stage run gesture('Steve', 'nod')
+//   script in stage run add_poi('house', [7, -57, 0], 3)
 //
 // Each actor runs one action at a time; starting a new one replaces the current one, and when one ends
 // the actor idles: looks around, fidgets and steps about, up to a block or so from where they were. Only
 // cues to look, idle or type wait for a walk_to to arrive first. Actions on an actor that has not
 // finished spawning yet wait for it (up to 10 s).
 // Everything runs in the overworld. Results go to the server log with a "[stage]" prefix.
+//
+// Points of interest: actors look at them by themselves while they hang out and glance at them in passing,
+// more readily the first time. They need to be in sight, and the bigger ones are noticed from further off.
 //
 // Actors find their own way: around things, up steps and stairs, through doors and gates that open by
 // hand, and ashore when they fall into water. They do not climb ladders, cross water or jump over gaps.
@@ -56,11 +62,16 @@ __config() -> {
         'say <actor> <line>' -> 'say',
         'stop <actor>' -> 'stop',
         'take <number>' -> 'take',
+        'poi <poi> <target>' -> _(name, target) -> add_poi(name, target, 1),
+        'poi <poi> <target> <size>' -> 'add_poi',
+        'forget <poi>' -> 'forget',
         'status' -> 'status',
     },
     'arguments' -> {
         'actor' -> {'type' -> 'term', 'suggester' -> _(args) -> _player_names()},
-        'other' -> {'type' -> 'term', 'suggester' -> _(args) -> _player_names()},
+        'other' -> {'type' -> 'term', 'suggester' -> _(args) -> [..._player_names(), ...keys(global_pois)]},
+        'poi' -> {'type' -> 'term', 'suggester' -> _(args) -> keys(global_pois)},
+        'size' -> {'type' -> 'float', 'min' -> 0, 'max' -> 32, 'suggest' -> [1, 3]},
         'target' -> {'type' -> 'location'},
         'gait' -> {'type' -> 'term', 'options' -> ['walk', 'sprint', 'sneak']},
         'gesture' -> {'type' -> 'term', 'options' -> ['crouch', 'jump', 'nod', 'shake', 'punch']},
@@ -77,13 +88,20 @@ global_miss = 0.45;             // step closer after stopping further than this 
 global_purpose = 13;            // how much to avoid recordings that stray sideways, per block per tick
 global_calm = 0.05;             // how much to prefer long recordings, per tick: few long ones were complete
 global_lean = 12;               // how far they lean off the straight line in the open, in degrees
+global_contrast = 1;            // how much their temperaments differ: at 0 they all move alike
 global_glances = 0.25;          // how readily travelling actors glance at someone they pass
+global_wander = 0.2;            // how readily they look away from someone while hanging out
+global_curious = 0.6;           // how readily they look at a point of interest they have not looked at yet
+global_familiar = 0.15;         // the same once they have, in company or on the way; alone they do so more often
+global_errand = 24;             // on walks shorter than this they go straight there, without looking around
+global_attention = 200;         // ticks they stay with what they were told to look at before they get restless
 global_approach = 6;            // this close to the mark, aim for it instead of looking around
 global_wait_for_actor = 200;    // ticks an action waits for its actor to appear
 global_search = 400;            // blocks looked at per tick while finding a way, about 15 ms
 
 global_tasks = {};              // actor -> what they are doing
 global_bodies = {};             // actor -> mouse and keyboard state
+global_pois = {};               // name -> [x, y, z, size]
 global_take = 1;               // the same take number gives the same performance
 global_next_id = 0;
 global_cells = global_search;
@@ -98,7 +116,8 @@ if(global_human == null,
 global_unit = global_human:'unit';
 global_travel = {};             // view offset / 6 degrees -> [[recording, 1 or -1 when mirrored], ...]
 global_small = [];              // idle recordings that barely move the view
-global_big = [];                // idle recordings that look somewhere else
+global_steady = [];             // the ones among those where it never moves far in between either
+global_aside = [];              // idle recordings that glance at something else, not too far off
 
 _bin(offset) -> floor(offset / 6 + 0.5);
 
@@ -113,7 +132,10 @@ _index_recordings() -> (
     );
     for(global_human:'idle',
         net = global_unit * sqrt(_sum(_:1) ^ 2 + _sum(_:2) ^ 2);
-        if(net < 4, global_small += _, net > 12, global_big += _)
+        [yaw, pitch, far, tilts] = [0, 0, 0, _:2];
+        for(_:1, yaw += _; pitch += tilts:_i; far = max(far, sqrt(yaw ^ 2 + pitch ^ 2) * global_unit));
+        if(net < 4 && far < 5, global_steady += _);
+        if(net < 4, global_small += _, net > 12 && net < 50, global_aside += _)
     )
 );
 _sum(values) -> reduce(values, _a + _, 0);
@@ -126,7 +148,7 @@ help() -> (
     print('stage: walk_to <actor> <x y z> [walk|sprint|sneak], turn_to <actor> <x y z> <ticks>, '
         + 'face <actor> <other> <ticks>, follow <actor> <other> <distance>, idle <actor>, '
         + 'gesture <actor> <crouch|jump|nod|shake|punch>, type <actor> <text>, say <actor> <text>, '
-        + 'stop <actor>, take <number>, status');
+        + 'stop <actor>, take <number>, poi <name> <x y z> [size], forget <name>, status');
     null
 );
 
@@ -148,7 +170,7 @@ face(actor, other, ticks) -> (
 );
 
 follow(actor, other, distance) -> (
-    _start(actor, {'kind' -> 'follow', 'other' -> other, 'distance' -> distance, 'gait' -> 'walk', 'moving' -> false, 'jumps' -> 0, 'stuck' -> 0});
+    _start(actor, {'kind' -> 'follow', 'other' -> other, 'distance' -> distance, 'gait' -> 'walk', 'moving' -> false, 'narrow' -> 0, 'tracked' -> -1, 'alert' -> 0, 'last' -> [0, 0], 'jumps' -> 0, 'stuck' -> 0});
     null
 );
 
@@ -195,9 +217,20 @@ take(number) -> (
     null
 );
 
+add_poi(name, target, size) -> (
+    global_pois:name = [...target, max(0, size)];
+    null
+);
+
+forget(name) -> (
+    delete(global_pois, name);
+    null
+);
+
 status() -> (
     if(length(global_tasks) == 0, print('stage: no running actions'));
     for(keys(global_tasks), print('stage: ' + _ + ' ' + global_tasks:_:'kind'));
+    for(keys(global_pois), print('stage: poi ' + _ + ' at ' + slice(global_pois:_, 0, 3) + ', size ' + global_pois:_:3));
     null
 );
 
@@ -246,7 +279,7 @@ _tick_task(actor) -> (
     _feel(p, b);
     task:'t' += 1;
     // The last action may have left a step half done.
-    if(task:'t' == 1, b:'queue' = filter(b:'queue', _:1 != 'keys'));
+    if(task:'t' == 1, b:'queue' = filter(b:'queue', _:1 != 'keys'); b:'gaze' = null);
     if(b:'v' > 0.9,
         // Teleported: forget the way there, and the place they were hanging out at.
         b:'vx' = 0; b:'vz' = 0; b:'v' = 0;
@@ -283,10 +316,13 @@ _body(actor, p) -> (
             'strafe' -> [],                                 // recorded strafe key per tick of that movement
             'w' -> 0, 'a' -> 0, 'sprint' -> false, 'sneak' -> false, 'space' -> 0, 'duck' -> false,
             'queue' -> [], 'glanced' -> -1000, 'dodged' -> -1000, 'careful' -> 0, 'lean' -> 0, 'tick' -> 0,
+            'seen' -> {}, 'gaze' -> null,                   // points of interest: looked at when, looking at now
             'pos' -> query(p, 'pos'), 'vx' -> 0, 'vz' -> 0, 'v' -> 0
         };
         b:'rest' = floor(rand(5, own));
         b:'energy' = 0.75 + rand(0.5, own);
+        // People differ: at 0 they hardly touch the mouse on the way, at 1 they never hold it still.
+        b:'temper' = 0.5 + global_contrast * (rand(1, own) - 0.5);
         global_bodies:actor = b
     );
     b
@@ -445,8 +481,9 @@ _fit(path, ticks) -> (
     fitted
 );
 
-// Plays what a real player did next when their view was this far off their goal.
-_play_travel(p, b, heading, goal_d) -> (
+// Plays what a real player did next when their view was this far off their goal. Leaves out what would
+// end more than `stray` degrees off it (null: anything goes).
+_play_travel(p, b, heading, goal_d, stray) -> (
     offset = _wrap(b:'yaw' - heading);
     bin = _bin(offset);
     best = null;
@@ -459,7 +496,9 @@ _play_travel(p, b, heading, goal_d) -> (
             ticks = length(rec:2) + rec:4;
             cost = abs(rec:0 * side - offset) / 6 + abs(rec:1 - b:'pitch') / 8 + if(starts == b:'a', 0, 2.5)
                 + global_purpose * rec:7 / ticks - global_calm * ticks + _rnd(b) * 0.8;
-            if(cost < best_cost, best = [rec, side]; best_cost = cost)
+            if(cost < best_cost && (stray == null || abs(offset + _sum(rec:2) * global_unit * side) < stray),
+                best = [rec, side];
+                best_cost = cost)
         )
     );
     if(best == null, return(false));
@@ -491,6 +530,7 @@ _tick_walk(p, b, task) -> (
     [x, y, z] = b:'pos';
     [tx, ty, tz] = task:'target';
     d = _dist(x, z, tx, tz);
+    if(!has(task, 'short'), task:'short' = d < global_errand);
     if(task:'phase' == 'stop', return(_tick_stop(p, b, task, d)));
 
     // Let go of the keys when coasting from here ends up at the mark, or as near as it gets.
@@ -543,22 +583,54 @@ _tick_stop(p, b, task, d) -> (
     _idling(null, null, false)
 );
 
+// Followers go where their leader went: the leader's steps are added to the route, until the way to the
+// leader is clear. They look for a way of their own only where that does not work out.
+_track(p, b, task, o) -> (
+    if(!has(task, 'route') || task:'search' != null, task:'step' = null; return());
+    [ox, oy, oz] = query(o, 'pos');
+    if(b:'tick' % 3 == 0 && length(task:'route') > 0 && query(p, 'on_ground'),
+        [x, y, z] = b:'pos';
+        if(_leads_to(x, y, z, ox, oz, 1.2, _floor(ox, oy, oz)), task:'route' = [])
+    );
+    far = if(task:'step' == null, 1, _dist(ox, oz, task:'step':0, task:'step':1));
+    if(
+        far > 5, delete(task, 'route'); task:'step' = null,   // teleported
+        far >= 1 && query(o, 'on_ground'),
+            task:'step' = [ox, oz];
+            level = _floor(ox, oy, oz);
+            if(level != null, task:'route' += [ox, level, oz])
+    )
+);
+
 _tick_follow(p, b, task) -> (
     o = player(task:'other');
     if(o == null, _keys(b, 0, 0, false, false); return(null));
     [x, y, z] = b:'pos';
     [ox, oy, oz] = query(o, 'pos');
     gap = _dist(x, z, ox, oz) - b:'v' * global_coast - task:'distance';
+    _track(p, b, task, o);
     if(!task:'moving' && gap > 1.2, task:'moving' = true; task:'going' = null);
-    if(task:'moving' && gap < 0.2, task:'moving' = false; _keys(b, 0, 0, false, false));
+    if(task:'moving' && gap < 0.2,
+        task:'moving' = false;
+        _keys(b, 0, 0, false, false)
+    );
+    if(_dist(ox, oz, task:'last':0, task:'last':1) > 0.03, task:'alert' = b:'tick' + 15);
+    task:'last' = [ox, oz];
     if(task:'moving',
         task:'gait' = if(gap > 3.5, 'sprint', gap < 1.5, 'walk', task:'gait');
         _mind_water(p, task, x, y, z);
-        // The leader keeps moving: look for a new way around things about once a second.
-        if(!_find_way(p, b, task, [ox, oy, oz], b:'tick' % 20 == 0), return(null));
+        if(!_find_way(p, b, task, [ox, oy, oz], task:'strayed'), return(null));
         [gx, gz, last, level] = _next_point(b, task, ox, oz);
+        // Pushed or fallen off that way: look for another one.
+        task:'strayed' = b:'tick' % 20 == 0 && !task:'wet' && query(p, 'on_ground')
+            && !_leads_to(x, y, z, gx, gz, 0.3, if(last, _floor(ox, oy, oz), level));
         _travel(p, b, task, gx, gz, if(last, gap + task:'distance', _dist(x, z, gx, gz)), false),
-        _watch(p, b, task)
+        // Standing, they still keep an eye on a leader who moves.
+        [yaw, pitch] = _aim(p, _face_of(o));
+        if(b:'tick' < task:'alert' || (task:'tracked' == b:'tick' - 1 && abs(_wrap(yaw - b:'yaw')) > 4),
+            _track_view(b, task, yaw, pitch),
+            _watch(p, b, task)
+        )
     );
     null
 );
@@ -594,18 +666,21 @@ _travel(p, b, task, tx, tz, d, mark) -> (
 
     // Along a planned way, dropping further than the next point needs is falling off it.
     low = if(length(task:'route') > 0, min(floor(y + 0.5), task:'route':0:1) - 1, -1000);
-    ahead = if(task:'going' && !task:'wet' && query(p, 'on_ground'), _ahead(b, x, y, z, d, low), null);
+    escort = task:'kind' == 'follow';
+    ahead = if(task:'going' && !task:'wet' && query(p, 'on_ground'), _ahead(b, x, y, z, d, low, if(escort, heading, b:'yaw')), null);
+    if(ahead != null, task:'narrow' = b:'tick' + if(ahead == 'edge', 15, 8));
     if(
+        escort && task:'door' == null, _watch_leader(p, b, task, heading),
         // Running at something while looking elsewhere: look where to go, now.
         ahead != null && abs(off) > 5 && b:'tick' > b:'dodged' + 6 && task:'door' == null,
             b:'dodged' = b:'tick';
             b:'aside' = false;
             _move_mouse(b, _aim_mouse(b, heading, b:'pitch' + 2 * _gauss(b), 2), 1, []),
-        task:'door' == null && (_mouse_done(b) || (abs(off) > 75 && b:'at' >= length(b:'path') + 2)),
+        task:'door' == null && (_mouse_done(b) || (abs(off) > if(task:'short', 20, 75) && b:'at' >= length(b:'path') + 2)),
             _plan_travel(p, b, task, heading, off, d, mark)
     );
 
-    if(!task:'going', if(task:'t' > task:'delay' && abs(off) < task:'lead', task:'going' = true));
+    if(!task:'going', if(task:'t' > task:'delay' && abs(off) < if(escort, 60, task:'lead'), task:'going' = true));
     if(!task:'going' || _open_door(p, b, task, x, y, z, heading), return());
     if(ahead == 'edge',
         safe = _footing(x - 0.7 * sin(heading), y, z + 0.7 * cos(heading), low);
@@ -621,7 +696,7 @@ _travel(p, b, task, tx, tz, d, mark) -> (
         )
     );
     // This close to the mark or a corner they would circle around it: stop, turn, then go on.
-    if(d < 2.5 && abs(off) > 45 && (mark || length(task:'route') > 1), return(_keys(b, 0, 0, false, false)));
+    if(d < 2.5 && abs(off) > if(escort, 75, 45) && (mark || length(task:'route') > 1), return(_keys(b, 0, 0, false, false)));
     task:'run' += 1;
 
     keys = b:'strafe';
@@ -629,6 +704,7 @@ _travel(p, b, task, tx, tz, d, mark) -> (
     // Looking aside at something, or too close to an edge: strafe back on course.
     w = 1;
     if(b:'aside', strafe = if(abs(off) < 20, 0, off > 0, 1, -1));
+    if(escort, strafe = 0);
     if(ahead == 'edge', strafe = if(off > 0, 1, -1));
     sprint = task:'gait' == 'sprint' && task:'run' > task:'sprint_after' && !task:'slow' && b:'tick' > b:'careful';
     // Nobody can sneak down a ledge: stand up for it.
@@ -662,10 +738,10 @@ _open_door(p, b, task, x, y, z, heading) -> (
 );
 
 // What the next few steps lead to: 'wall', 'edge' (a drop, water, something that hurts) or null.
-_ahead(b, x, y, z, d, low) -> (
+_ahead(b, x, y, z, d, low, way) -> (
     reach = min(0.6, d);
     found = null;
-    for([[3 * b:'vx', 3 * b:'vz'], [-reach * sin(b:'yaw'), reach * cos(b:'yaw')]],
+    for([[3 * b:'vx', 3 * b:'vz'], [-reach * sin(way), reach * cos(way)]],
         if(found != 'edge' && !_footing(x + _:0, y, z + _:1, low),
             [bx, by, bz] = [floor(x + _:0), floor(y + 0.5), floor(z + _:1)];
             found = if(_solid([bx, by, bz]) || _solid([bx, by + 1, bz]), 'wall', 'edge'))
@@ -681,6 +757,41 @@ _step_back(b, x, y, z) -> (
     if(firm != null, _step_towards(b, [floor(firm:0) + 0.5, y, floor(firm:1) + 0.5], 0))
 );
 
+// Followers keep their eyes on their leader while running, and W runs where they look. Where a wall or a drop
+// is coming up in that direction, they look past it, only as far aside as they have to.
+_watch_leader(p, b, task, heading) -> (
+    [x, y, z] = b:'pos';
+    o = player(task:'other');
+    [ox, oy, oz] = query(o, 'pos');
+    [yaw, pitch] = _aim(p, _face_of(o));
+    aside = max(-70, min(70, _wrap(yaw - heading)));
+    if(b:'tick' % 2 == 0 || task:'part' == null,
+        reach = min(5, _dist(x, z, ox, oz));
+        part = first([1, 0.8, 0.6, 0.4, 0.2],
+            way = heading + _ * aside;
+            _leads_to(x, y, z, x - reach * sin(way), z + reach * cos(way), 1.3, null));
+        task:'part' = part || 0
+    );
+    if(b:'tick' < task:'narrow', task:'part' = min(task:'part', 0.2));
+    _track_view(b, task, heading + task:'part' * aside, pitch)
+);
+
+// Keeps the view on something that moves: the hand speeds up and slows down smoothly, never quite exact.
+_track_view(b, task, yaw, pitch) -> (
+    fresh = task:'tracked' != b:'tick' - 1;
+    task:'tracked' = b:'tick';
+    if(fresh, task:'hand' = [0, 0]; task:'drift' = [0, 0]; task:'pan' = 0; task:'view' = yaw);
+    task:'drift' = [0.94 * task:'drift':0 + 0.7 * _gauss(b), 0.94 * task:'drift':1 + 0.5 * _gauss(b)];
+    task:'pan' = 0.7 * task:'pan' + 0.3 * max(-10, min(10, _wrap(yaw - task:'view')));
+    task:'view' = yaw;
+    [hx, hy] = task:'hand';
+    [dx, dy] = [_wrap(yaw + task:'drift':0 - b:'yaw'), pitch + 2 + task:'drift':1 - b:'pitch'];
+    hx += max(-3, min(3, 0.08 * dx + 0.56 * (task:'pan' - hx)));
+    hy += max(-2, min(2, 0.04 * dy - 0.4 * hy));
+    task:'hand' = [max(-16, min(16, hx)), hy];
+    _move_mouse(b, [task:'hand'], 0, [])
+);
+
 _plan_travel(p, b, task, heading, off, d, mark) -> (
     b:'aside' = false;
     if(abs(off) > if(task:'going', 62, 12),
@@ -690,7 +801,17 @@ _plan_travel(p, b, task, heading, off, d, mark) -> (
     );
     if(mark && d < global_approach && d * abs(sin(off)) > 0.3,
         return(_move_mouse(b, _aim_mouse(b, heading, b:'pitch' + 2 * _gauss(b), 1.5), floor(_between(b, 2, 8)), [])));
-    if(b:'tick' - b:'glanced' > 90 && d > 3 && _rnd(b) < global_glances,
+    // Whoever only goes a short way keeps their mind on it: no detours, no sightseeing.
+    if(task:'short',
+        if(
+            mark && d < 3, _still(b, 3),
+            abs(off) < 4 && _rnd(b) < 0.9 - b:'temper', _still(b, floor(_between(b, 6, 15))),
+            abs(off) > 7 || !_play_travel(p, b, heading, d, 6),
+                _move_mouse(b, _aim_mouse(b, heading, b:'pitch' + 2 * _gauss(b), 2), floor(_between(b, 3, 10)), [])
+        );
+        return()
+    );
+    if(b:'tick' - b:'glanced' > 90 && d > 3 && _rnd(b) < global_glances * min(1, 2 * b:'temper'),
         seen = _someone_near(p, b, 16, heading, 62);
         if(seen != null,
             b:'glanced' = b:'tick';
@@ -700,15 +821,29 @@ _plan_travel(p, b, task, heading, off, d, mark) -> (
             return()
         )
     );
+    if(length(global_pois) > 0 && b:'tick' - b:'glanced' > 50 && d > 4,
+        name = _poi_near(b, p, heading, 62);
+        if(name != null && _rnd(b) < if(has(b:'seen', name), global_familiar, global_curious),
+            b:'glanced' = b:'tick';
+            b:'seen':name = b:'tick';
+            [yaw, pitch] = _aim(p, _spot(b, name));
+            _move_mouse(b, _aim_mouse(b, yaw, pitch, 1.5), floor(_between(b, 6, 16)), []);
+            b:'aside' = true;
+            return()
+        )
+    );
     if(mark && d < 3, return(_still(b, 3)));
     // Between obstacles there is no room to wander.
     open = length(task:'route') < 2;
     if(!open && abs(off) > 10,
         return(_move_mouse(b, _aim_mouse(b, heading, b:'pitch' + 2 * _gauss(b), 3), floor(_between(b, 1, 5)), [])));
+    // Calm players leave the mouse alone for as long as they are roughly on course.
+    if(open && abs(off) < 10 && d > global_approach && _rnd(b) < min(0.95, 2.2 - 6 * b:'temper'),
+        return(_still(b, floor(min(_between(b, 15, 60), 3 * (d - global_approach))))));
     // Nobody runs dead straight: lean a little to one side, then to the other.
-    b:'lean' = 0.6 * b:'lean' + 0.8 * global_lean * _gauss(b);
+    b:'lean' = 0.6 * b:'lean' + (0.3 + 1.6 * b:'temper') * global_lean * _gauss(b);
     lean = if(open, b:'lean' * max(0, min(1, (d - 6) / 12)), 0);
-    if(!_play_travel(p, b, heading + lean, d), _move_mouse(b, _aim_mouse(b, heading, b:'pitch', 3), 4, []))
+    if(!_play_travel(p, b, heading + lean, d, null), _move_mouse(b, _aim_mouse(b, heading, b:'pitch', 3), 4, []))
 );
 
 // Jumps up steps, and now and then just for the fun of it: mostly single jumps, sometimes a chain.
@@ -984,17 +1119,20 @@ _tick_idle(p, b, task) -> (
         return(null)
     );
     _watch(p, b, task);
-    if(!task:'attentive', _fidget(p, b, task));
+    if(!task:'attentive' && !_engaged(task), _fidget(p, b, task));
     null
 );
 
-// The point an action is about: a fixed target or another player's face.
+// The point an action is about: a fixed target, another player's face or a point of interest.
 _focus(task) -> (
     if(task:'target' != null, return(task:'target'));
     o = if(task:'other' != null, player(task:'other'), null);
-    if(o == null, null, _face_of(o))
+    if(o != null, _face_of(o), has(global_pois, task:'other'), slice(global_pois:(task:'other'), 0, 3), null)
 );
 _face_of(o) -> ([x, y, z] = query(o, 'pos'); [x, y + query(o, 'eye_height') - 0.1, z]);
+
+// True for a while after somebody was told to look at something.
+_engaged(task) -> task:'t' < global_attention && _focus(task) != null;
 
 // Looks around while standing: mostly at what matters, with glances elsewhere.
 _watch(p, b, task) -> (
@@ -1004,16 +1142,54 @@ _watch(p, b, task) -> (
         near = _someone_near(p, b, 9, null, 180);
         if(near != null, point = _face_of(near))
     );
+    if(!task:'attentive' && !_engaged(task) && _gaze(p, b, task, point != null), return());
     rest = _pick(b, global_human:'idle'):3;
-    if(point == null, return(_look_around(b, _pick(b, if(_rnd(b) < 0.5, global_small, global_big)))));
+    if(point == null,
+        // Alone: look around as much as players do, big and small in the same proportion.
+        _look_around(b, _pick(b, global_human:'idle'));
+        b:'rest' += floor(_between(b, 0, 16));
+        return()
+    );
     [yaw, pitch] = _aim(p, point);
     off = sqrt(_wrap(yaw - b:'yaw') ^ 2 + (pitch - b:'pitch') ^ 2);
     if(
         off > if(task:'attentive', 1.5, 7), _move_mouse(b, _aim_mouse(b, yaw, pitch, if(task:'attentive', 0.3, 2)), rest, []),
         task:'attentive', _still(b, 5),
-        _rnd(b) < 0.36, _look_around(b, _pick(b, global_big)),
+        _engaged(task), _look_around(b, _pick(b, global_steady)); b:'rest' += floor(_between(b, 8, 40)),
+        // Look at something else for a while: snapping straight back would look like a twitch.
+        _rnd(b) < global_wander, _look_around(b, _pick(b, global_aside)); b:'rest' += floor(_between(b, 16, 50)),
         _look_around(b, _pick(b, global_small)); b:'rest' += floor(_between(b, 0, 12))
     )
+);
+
+// Takes in a point of interest: looks at one to three spots of it, a second or four each. False when
+// there is none in sight or they don't feel like it.
+_gaze(p, b, task, company) -> (
+    if(length(global_pois) == 0, return(false));
+    if(b:'gaze' == null,
+        // First things first: whoever they have just turned to.
+        if(company && task:'t' < 40, return(false));
+        name = _poi_near(b, p, null, 180);
+        if(name == null, return(false));
+        // Once looked at, leave it for a while.
+        if(has(b:'seen', name) && b:'tick' - b:'seen':name < if(company, 300, 100), return(false));
+        mood = if(!has(b:'seen', name), global_curious, company, global_familiar, 2 * global_familiar);
+        if(_rnd(b) >= mood, return(false));
+        b:'seen':name = b:'tick';
+        b:'gaze' = [name, floor(_between(b, 1, 4))]
+    );
+    [name, spots] = b:'gaze';
+    b:'gaze' = if(spots > 1, [name, spots - 1], null);
+    if(!has(global_pois, name), b:'gaze' = null; return(false));
+    [yaw, pitch] = _aim(p, _spot(b, name));
+    _move_mouse(b, _aim_mouse(b, yaw, pitch, 1.5), floor(_between(b, 30, 80)), []);
+    true
+);
+
+// Somewhere on a point of interest.
+_spot(b, name) -> (
+    [x, y, z, size] = global_pois:name;
+    [x + size * _between(b, -0.7, 0.7), y + size * _between(b, -0.5, 0.8), z + size * _between(b, -0.7, 0.7)]
 );
 
 // Plays a recorded idle movement, mirrored where it would end up staring at the sky or the floor.
@@ -1121,6 +1297,32 @@ _someone_near(p, b, reach, heading, angle) -> (
         )
     );
     best
+);
+
+// A point of interest in sight, no further than `angle` degrees from `heading` (null: any direction):
+// the one they have not looked at for the longest time, or null.
+_poi_near(b, p, heading, angle) -> (
+    [x, y, z] = b:'pos';
+    eyes = y + query(p, 'eye_height');
+    best = null;
+    best_seen = null;
+    for(keys(global_pois),
+        [tx, ty, tz, size] = global_pois:_;
+        d = sqrt((tx - x) ^ 2 + (ty - eyes) ^ 2 + (tz - z) ^ 2);
+        seen = if(has(b:'seen', _), b:'seen':_, -1);
+        if(d > max(1, size) && d < 8 * (size + 1) && (best == null || seen < best_seen)
+            && (heading == null || abs(_wrap(atan2(x - tx, tz - z) - heading)) < angle)
+            && _in_sight(x, eyes, z, tx, ty, tz, d, size),
+            best = _;
+            best_seen = seen)
+    );
+    best
+);
+
+// True when nothing is in between, up to `size` blocks before the point.
+_in_sight(x, y, z, tx, ty, tz, d, size) -> (
+    first(range(1, 2 * (d - size - 1)), part = _ / 2 / d;
+        blocks_movement([floor(x + (tx - x) * part), floor(y + (ty - y) * part), floor(z + (tz - z) * part)])) == null
 );
 
 // Yaw and pitch for the actor's eyes to look at a point.

@@ -57,7 +57,7 @@ Claude do the camera work: "open the newest replay, follow Alex from 0:03 to 0:0
 ## What is in here
 
 ```
-scarpet/stage.sc     the app: walk_to, turn_to, face, follow, idle, gesture, type, say, stop, take
+scarpet/stage.sc     the app: walk_to, turn_to, face, follow, idle, gesture, type, say, poi, stop, take
 scarpet/stage.data/  the recorded movements it plays from
 datapack/            the demo scene as a datapack: scene:start schedules the beats
 human/               where the movements come from, and how to check the actors against real players
@@ -87,15 +87,17 @@ is still spawning (up to 10 s).
 |---|---|---|
 | `/stage walk_to <actor> <x y z> [walk\|sprint\|sneak]` | `script in stage run walk_to('Steve', [x, y, z], 'walk')` | Go to a point, usually to within 0.4 blocks. Finds the way around obstacles, up steps and stairs, and through doors and gates. Logs the arrival (`[stage] ... arrived`). |
 | `/stage turn_to <actor> <x y z> <ticks>` | `script in stage run turn_to('Steve', [x, y, z], 20)` | Look at a point within that time, then keep looking there. |
-| `/stage face <actor> <other> <ticks>` | `script in stage run face('Steve', 'Alex', 15)` | Look at another player within that time, then hang out with them. |
-| `/stage follow <actor> <other> <distance>` | `script in stage run follow('Alex', 'Steve', 2.5)` | Stay about `distance` blocks behind; sprint to catch up. Runs until the next action. |
+| `/stage face <actor> <other> <ticks>` | `script in stage run face('Steve', 'Alex', 15)` | Look at another player or a point of interest within that time, then hang out there. |
+| `/stage follow <actor> <other> <distance>` | `script in stage run follow('Alex', 'Steve', 2.5)` | Go the way they went, about `distance` blocks behind, looking at them; sprint to catch up. Runs until the next action. |
 | `/stage idle <actor>` | `script in stage run idle('Steve')` | Hang out: look around, step about, fidget, scroll through the hotbar. |
 | `/stage gesture <actor> <crouch\|jump\|nod\|shake\|punch>` | `script in stage run gesture('Steve', 'nod')` | One gesture, on top of whatever they are doing. |
 | `/stage type <actor> <text>` | `script in stage run type_line('Steve', 'hi!')` | Stand still for as long as typing takes (about 7 characters a second), then say it. |
 | `/stage say <actor> <text>` | `script in stage run say('Steve', 'hi!')` | Chat line `<Steve> hi!` to every real player at once (so it shows up in recordings). |
 | `/stage stop <actor>` | `script in stage run stop('Steve')` | Cancel everything, release all keys and stand frozen. |
 | `/stage take <number>` | `script in stage run take(1)` | Which performance to give: the same number repeats it, another number gives a new one. |
-| `/stage status` | `script in stage run status()` | List running actions. |
+| `/stage poi <name> <x y z> [size]` | `script in stage run add_poi('house', [x, y, z], 3)` | Something worth looking at: its middle, and how many blocks it reaches from there (default 1). Actors who see it look at it by themselves while they hang out and glance at it in passing. |
+| `/stage forget <name>` | `script in stage run forget('house')` | No longer worth looking at. |
+| `/stage status` | `script in stage run status()` | List running actions and points of interest. |
 
 **Why datapacks use `/script in stage run`:** function files are compiled when the datapack
 loads, before the app has added `/stage`, so a function that contains `/stage ...` fails to load.
@@ -126,10 +128,17 @@ A scene is a datapack. Claude Code can write these files directly:
   actors take a bit longer than that: plan about 15% more, and up to half more with bad luck.
 - The height of a target counts, so upstairs and downstairs are different places.
 - Start with `take(1)`. If you don't like how someone moved, try `take(2)`: same beats, new
-  performance. The one you like repeats exactly as long as the world and the beats stay the same.
+  performance, and calmer or more restless actors. The one you like repeats exactly as long as the
+  world and the beats stay the same.
   (`place feature` trees grow differently every time: keep them out of the actors' way.)
+- On ways shorter than 24 blocks, and when they follow somebody, actors keep their mind on it; on longer
+  ones they look around and drift a little. After a `face` or `turn_to` they stay with what they look at;
+  after `face` they get restless again about ten seconds later.
 - Between beats, let them idle instead of calling `stop`, which freezes them. Leave a second or two
   after an arrival before the next cue; people don't react at once.
+- Tell them what is worth looking at with `add_poi`: a build, a view, a chest. They notice things up to
+  8 blocks away, plus 8 for every block of size, and not through walls. For a cue, use
+  `face('Alex', 'house', 20)`. Points of interest stay until you `forget` them or reload the app.
 - Give them things: armor, an off-hand item, two or three stacks in the hotbar (see
   `gear.mcfunction`). Bare actors look like bots, and idling ones scroll through what they carry.
 - Write chat like players do ("ty! took me all week") and have them `type` it.
