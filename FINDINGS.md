@@ -1,13 +1,13 @@
-# Staging: findings
+# Findings
 
-**Verdict: Carpet works for staging, and its fake players can be made to move much like people.** They
+**Carpet's fake players can be made to move much like people.** They
 walk, run, look around, open doors and wait like players do, stop within half a block of their marks,
-and repeat a performance exactly. Replay Mod records them, and replay-mcp finds them in the replay and
-films them. No custom actor mod is needed.
+and repeat a performance exactly. No mod besides Carpet is needed.
 
-Measured 2026-12-24 on Minecraft 26.1.2 with Carpet `26.1` (`fabric-carpet-26.1+v260402`) and Replay
-Mod 2.6.28. The demo scene is measured by `./gradlew runStagedSceneGameTest` (`mod/build/staged/`), the
-comparison with players by [`human/detect.py`](human/detect.py). The larger runs used throwaway scripts
+Measured 2026-12-24 on Minecraft 26.1.2 with Carpet `26.1` (`fabric-carpet-26.1+v260402`). The demo
+scene is measured by a game test in [replay-mcp](https://github.com/almostfelix/replay-mcp)
+(`./gradlew runStagedSceneGameTest`), the comparison with players by
+[`human/detect.py`](human/detect.py). The larger runs used throwaway scripts
 on a headless server, which are not in this repo.
 
 ## Do they move like players?
@@ -75,7 +75,7 @@ also load in the offline dev client:
 
 They show live and in the replay. Custom skins from a PNG are not possible this way (see "Limits").
 
-## In the replay (replay-mcp)
+## Filmed with Replay Mod and replay-mcp
 
 - `find_locations` lists both actors by name, so follow shots use names (`"Alex"`). `"me"` is
   ambiguous with several players, and the tools say so.
@@ -110,6 +110,4 @@ They show live and in the replay. Custom skins from a PNG are not possible this 
 
 1. A temperament for each actor: one hardly touches the mouse, another never holds it still.
 2. More helpers as scenes need them: mining and building, elytra glides, item use.
-3. Add a `run_command` tool to replay-mcp (opt-in only), so Claude can start a take itself instead
-   of the user typing `/function scene:start`.
-4. Custom skins (MineSkin) if real-account skins turn out to be limiting.
+3. Custom skins (MineSkin) if real-account skins turn out to be limiting.
