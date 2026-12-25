@@ -1,0 +1,10 @@
+# Python, and the recordings human/download.py fetches
+__pycache__/
+.venv/
+clips/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
