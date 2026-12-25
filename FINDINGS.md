@@ -14,17 +14,17 @@ on a headless server, which are not in this repo.
 
 A classifier (random forest) watches three seconds of somebody travelling over open, flat ground and
 says whether it was a player or an actor. A score of 0.5 means it cannot tell, 1.0 that it always can.
-It sees what another player's client gets: every second tick, angles in steps of 1/256 turn. In
-brackets: how far chance could have moved the score.
+It sees what another player's client gets: every second tick, angles in steps of 1/256 turn,
+positions in steps of 1/4096 block. In brackets: how far chance could have moved the score.
 
 | Actors compared with | First version (smooth turns, straight lines) | Now |
 |---|---|---|
-| the people their movements come from, in other sessions | 1.00 | **0.80** (0.73–0.86) |
+| the people their movements come from, in other sessions | 1.00 | **0.78** (0.70–0.85) |
 | people the motion library does not know | 1.00 | **0.88** (0.81–0.95) |
 
-People are not all alike either: those two groups of players score 0.77 (0.65–0.86) against each other.
+People are not all alike either: those two groups of players score 0.77 (0.65–0.87) against each other.
 So actors are far harder to spot than they were, but not indistinguishable from people. They stand out
-more in the middle of a run (0.86) than in the last 8 blocks before their mark (0.75).
+more in the middle of a run (0.84) than in the last 8 blocks before their mark (0.73).
 
 | Three seconds of travelling, on average | The same people | Other people | Actors |
 |---|---|---|---|

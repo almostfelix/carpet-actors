@@ -6,7 +6,8 @@
 Prints the area under the ROC curve: 0.5 means the classifier cannot tell them apart, 1.0 that it
 always can. The range behind it is how far chance could have moved it. "file" judges the tracks as
 they are, "viewer" only what another player's client gets to see: every second tick, angles in steps
-of 1/256 turn. Don't use the recordings that the actors' movements were taken from.
+of 1/256 turn, positions in steps of 1/4096 block. Don't use the recordings that the actors' movements
+were taken from.
 
 People differ, too. The second form compares two groups of players with each other, which shows how
 low a score can be expected to get.
@@ -36,6 +37,9 @@ NEAR = 8  # blocks from the goal that count as arriving
 def features(x, y, z, yaw, pitch, viewer):
     """What the classifier gets to see of three seconds of movement."""
     yaw = np.unwrap(yaw, period=360)
+    # Recordings store positions more exactly than track files or packets do: that must not be a tell.
+    place = 1 / 4096 if viewer else 1e-4
+    x, z = np.round(x / place) * place, np.round(z / place) * place
     if viewer:
         step = 360 / 256
         x, z, yaw, pitch = x[::2], z[::2], np.round(yaw[::2] / step) * step, np.round(pitch[::2] / step) * step
@@ -58,7 +62,7 @@ def features(x, y, z, yaw, pitch, viewer):
         *np.percentile(off_course, (10, 50, 90)), np.abs(off_course).mean(), off_course.std(),
         pitch.mean(), pitch.std(), np.ptp(pitch), np.ptp(yaw), np.abs(tilt).sum(), np.abs(turn).sum(),
         (np.abs(tilt) < 1e-3)[moving].mean() if moving.any() else 0,
-        # how the player moves; rounded, because the recordings store positions more exactly than track files
+        # how the player moves
         round(speed.std() / speed.mean(), 2), round(speed.min() / np.median(speed), 1),
         round(speed.max() / np.median(speed), 1), round(np.abs(np.diff(speed)).mean() / speed.mean(), 2),
         *np.percentile(curve, (50, 90)), curve.max(), np.hypot(x[-1] - x[0], z[-1] - z[0]) / max(speed.sum(), 1e-6),
