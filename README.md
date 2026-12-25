@@ -1,49 +1,68 @@
-# Stage: choreograph scenes for Replay Mod with Carpet fake players
+# Carpet Actors
 
-Replay Mod records what happens in the world; it cannot change it afterwards. To get a scene
-with several "players" doing things on cue, the actors must act **while** you record. `stage/`
-does that with [Carpet](https://github.com/gnembon/fabric-carpet)'s fake players. They are real
-server players, so Replay Mod records them like anyone else, and replay-mcp can then film the
-replay (find the actors, follow them by name, orbit, render).
+**Minecraft fake players that move like real people.**
 
-You say where an actor goes and what they look at. They do it the way people do: turn their heads
-in short strokes, set off a moment late, strafe, hop, and look around and fidget while they wait.
-The head movements and strafe presses are [recorded from real players](human/README.md); the rest is
-programmed and timed to match them.
+You say where an actor goes and what they look at. They do it the way people do: turn their heads in
+short strokes, set off a moment late, strafe, hop, and look around and fidget while they wait. The head
+movements and strafe presses are [recorded from real players](human/README.md); the rest is programmed
+and timed to match them.
 
-![Steve and Alex crouch to say hi, then run round the house](../docs/staged-scene.webp)
+![Steve and Alex crouch to say hi, then run round the house](docs/demo.webp)
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+![Minecraft 26.1](https://img.shields.io/badge/Minecraft-26.1.x-62B47A)
+![Needs Carpet](https://img.shields.io/badge/needs-Carpet_26.1-orange)
+
+- **They find their own way:** around obstacles, up steps and stairs, through doors and gates.
+- **They hang out:** glance at each other, step about, scroll through the hotbar, type before they talk.
+- **Takes:** the same take number repeats a performance exactly, another number gives a new one.
+- **Measured, not guessed:** a [detector](human/README.md#check-the-actors) scores them against real players.
+  They are much harder to spot than smooth-turning bots, but [not perfect doubles](FINDINGS.md).
+
+It is a script for [Carpet](https://github.com/gnembon/fabric-carpet), not a mod of its own. The actors are
+Carpet's fake players, so they are real players to the server and look like it to everyone who joins. Use
+them for videos and cinematics, to test a server or a map, or to fill a world with some life.
+
+## Quick start
+
+1. Install [Carpet](https://modrinth.com/mod/carpet) for your Minecraft version (26.1 works with Minecraft
+   26.1–26.1.2), in singleplayer or on the server. You need cheats or operator rights.
+2. Copy everything in `scarpet/` (`stage.sc` **and** the folder `stage.data`) to `<world>/scripts/` and run
+   `/script load stage`. (Apps in `scripts/` load automatically the next time the world opens.)
+3. Spawn two actors and give them something to do:
+
+   ```
+   /player Alex spawn
+   /player Steve spawn
+   /stage walk_to Alex ~20 ~ ~5 sprint
+   /stage follow Steve Alex 2.5
+   ```
+
+### The demo scene
+
+The scene in the clip needs a **superflat** world (ground at y=-60) and builds its set around 0 0.
+
+1. Copy `datapack/` to `<world>/datapacks/stage_demo/` and run `/reload`.
+2. `/function scene:start`. It runs for 21 s.
+
+## Film them
+
+Any way of recording Minecraft works, since the actors are ordinary players in the world. Many people film
+from spectator mode (`/gamemode spectator`) so they aren't in the shot.
+
+With [Replay Mod](https://www.replaymod.com/) you can choose the camera afterwards: record while the actors
+play, then leave the world to save the replay. [Replay MCP](https://github.com/almostfelix/replay-mcp) lets
+Claude do the camera work: "open the newest replay, follow Alex from 0:03 to 0:08".
+
+## What is in here
 
 ```
-stage/
-  scarpet/stage.sc     Scarpet app: walk_to, turn_to, face, follow, idle, gesture, type, say, stop, take
-  scarpet/stage.data/  the recorded movements it plays from
-  datapack/            a scene as a datapack: scene:start schedules the beats (demo: "meet at the base")
-  human/               where the movements come from, and how to check the actors against real players
-  FINDINGS.md          how well it works, in numbers
+scarpet/stage.sc     the app: walk_to, turn_to, face, follow, idle, gesture, type, say, stop, take
+scarpet/stage.data/  the recorded movements it plays from
+datapack/            the demo scene as a datapack: scene:start schedules the beats
+human/               where the movements come from, and how to check the actors against real players
+FINDINGS.md          how well it works, in numbers
 ```
-
-Carpet is a dev/runtime tool for staging only. The Replay MCP mod never depends on it.
-
-## Stage a scene by hand
-
-1. Install [Carpet](https://modrinth.com/mod/carpet) for your Minecraft version (26.1 works with
-   Minecraft 26.1–26.1.2) next to Fabric API, Replay Mod and Replay MCP. In this repo's dev
-   client (`cd mod && ./gradlew runClient`) it is already there.
-2. Create a world with cheats on. The demo scene expects a **superflat** world (ground at y=-60)
-   and builds its set around 0 0.
-3. Copy everything in `scarpet/` (`stage.sc` **and** the folder `stage.data`) to `<world>/scripts/`
-   and run `/script load stage`. (Apps in `scripts/` load automatically the next time the world opens.)
-4. Copy `datapack/` to `<world>/datapacks/stage_demo/` and run `/reload`.
-5. Get your camera ready: Replay Mod starts recording when the world opens (or use its record
-   button). Many people film from spectator mode (`/gamemode spectator`) so they aren't in the shot.
-6. `/function scene:start`. The demo runs for 21 s.
-7. Leave the world; Replay Mod saves the `.mcpr`. Open it with replay-mcp:
-   "list my replays, open the newest, follow Alex from 0:03 to 0:08".
-
-`./gradlew runStagedSceneGameTest` (in `mod/`) does all of this automatically and saves
-`mod/build/fixtures/staged.mcpr`, screenshots and control measurements in `mod/build/staged/`.
-`npm run test:e2e:staged` (in `server/`) then films it through the MCP server; see
-`server/test/e2e/staged/staged.e2e.ts`.
 
 ## Command reference
 
@@ -59,7 +78,7 @@ Carpet's own `/player` command (verified against Carpet 26.1's `PlayerCommand.ja
 | `/player <name> look at <x y z>`, `/player <name> turn left\|right\|back`, `/player <name> hotbar <1-9>` | Instant look, turn, held item. |
 | `/player <name> mount [anything]`, `dismount`, `stop`, `kill` | Ride, release everything, remove. |
 
-The stage helpers (`stage.sc`). Each actor runs one action at a time; a new one replaces the
+The app's own commands (`stage.sc`). Each actor runs one action at a time; a new one replaces the
 current one, and when one ends the actor idles. Two exceptions make cues easier to time: `turn_to`,
 `face`, `idle` and `type` wait until a `walk_to` has arrived, and any action waits for an actor that
 is still spawning (up to 10 s).
@@ -73,7 +92,7 @@ is still spawning (up to 10 s).
 | `/stage idle <actor>` | `script in stage run idle('Steve')` | Hang out: look around, step about, fidget, scroll through the hotbar. |
 | `/stage gesture <actor> <crouch\|jump\|nod\|shake\|punch>` | `script in stage run gesture('Steve', 'nod')` | One gesture, on top of whatever they are doing. |
 | `/stage type <actor> <text>` | `script in stage run type_line('Steve', 'hi!')` | Stand still for as long as typing takes (about 7 characters a second), then say it. |
-| `/stage say <actor> <text>` | `script in stage run say('Steve', 'hi!')` | Chat line `<Steve> hi!` to every real player at once (it ends up in the recording). |
+| `/stage say <actor> <text>` | `script in stage run say('Steve', 'hi!')` | Chat line `<Steve> hi!` to every real player at once (so it shows up in recordings). |
 | `/stage stop <actor>` | `script in stage run stop('Steve')` | Cancel everything, release all keys and stand frozen. |
 | `/stage take <number>` | `script in stage run take(1)` | Which performance to give: the same number repeats it, another number gives a new one. |
 | `/stage status` | `script in stage run status()` | List running actions. |
@@ -114,8 +133,7 @@ A scene is a datapack. Claude Code can write these files directly:
 - Give them things: armor, an off-hand item, two or three stacks in the hotbar (see
   `gear.mcfunction`). Bare actors look like bots, and idling ones scroll through what they carry.
 - Write chat like players do ("ty! took me all week") and have them `type` it.
-- Add Replay Mod markers at beats (Replay Mod's marker key while recording) so replay-mcp's
-  `find_locations` can find them, e.g. "arrive".
+- Filming with Replay Mod? Press its marker key at the beats, so you find them again in the replay.
 - After editing functions run `/reload`, then `/function scene:start` again. Remove old actors
   first with `/player <name> kill`.
 
@@ -131,8 +149,15 @@ A scene is a datapack. Claude Code can write these files directly:
   steps about and can end up a block from where they arrived.
 - **Not perfect doubles.** A classifier can still often tell them from people after watching them
   run for three seconds; see [FINDINGS.md](FINDINGS.md#do-they-move-like-players).
-- One action per actor at a time; overworld only; Carpet must be installed on the server or
-  singleplayer world that records.
+- One action per actor at a time; overworld only; Carpet must be installed on the server or in
+  singleplayer.
 
 The numbers that shape all this (how fast they let go of the keys, how often they glance at
 someone, how far they lean) are at the top of [`stage.sc`](scarpet/stage.sc) with a comment each.
+
+## License
+
+[GPL-3.0-or-later](LICENSE). The motion library `human.json` is made from recordings that OpenAI released
+with [Video PreTraining](https://github.com/openai/Video-Pre-Training); its MIT
+[license text](scarpet/stage.data/human.LICENSE.txt) sits next to it. Not affiliated with Carpet, OpenAI or
+Mojang.
